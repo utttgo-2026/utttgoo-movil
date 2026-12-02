@@ -3,18 +3,20 @@ import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppText, BrandLogo, Screen } from '@/components';
+import { useAuth } from '@/context/AuthContext';
 import { colors, radii, spacing } from '@/theme';
 
 export default function SplashScreen() {
   const router = useRouter();
+  const { deletionView, isAuthenticated } = useAuth();
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      router.replace('/welcome');
+      router.replace(isAuthenticated && deletionView?.kind === 'conflict' ? '/buyer/delete-account' : '/welcome');
     }, 2500);
 
     return () => clearTimeout(timer);
-  }, [router]);
+  }, [router, isAuthenticated, deletionView?.kind]);
 
   return (
     <Screen backgroundColor={colors.background} padded={false} scroll={false}>

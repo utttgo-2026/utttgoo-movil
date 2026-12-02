@@ -6,7 +6,10 @@ import { AuthProvider, useAuth } from '../AuthContext';
 import * as SecureStore from 'expo-secure-store';
 
 jest.mock('expo-secure-store', () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'fixture', isAvailableAsync: async () => true,
-  getItemAsync: async () => 'synthetic.aws.jwt', setItemAsync: async () => undefined, deleteItemAsync: jest.fn(async () => undefined) }));
+  getItemAsync: async (key: string) => key === 'uttgo.aws.jwt' ? 'synthetic.aws.jwt' : null,
+  setItemAsync: async () => undefined, deleteItemAsync: jest.fn(async () => undefined) }));
+jest.mock('expo-crypto', () => ({ CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  digestStringAsync: async (_algorithm: string, value: string) => jest.requireActual<typeof import('node:crypto')>('node:crypto').createHash('sha256').update(value).digest('hex') }));
 
 interface BabelApi { transformSync(source: string, options: Record<string, unknown>): { ast?: unknown } | null }
 interface RefreshApi {
@@ -33,7 +36,7 @@ function resetFlag(ast: unknown): boolean | undefined {
   for (const value of Object.values(node)) { const found = resetFlag(value); if (found !== undefined) return found; }
   return undefined;
 }
-const profile = { id: 'synthetic-user', email: 'fixture@uttt.edu.mx', displayName: 'Fixture', roles: ['Buyer', 'Seller'], accountStatus: 'Active' };
+const profile = { id: '507f1f77bcf86cd799439011', email: 'fixture@uttt.edu.mx', displayName: 'Fixture', roles: ['Buyer', 'Seller'], accountStatus: 'Active' };
 const seller = { sellerId: 'synthetic-seller', storeName: 'Negocio fixture', description: 'Comida del campus fixture', phone: '5551234567',
   status: 'Active', isActive: true, roles: ['Buyer', 'Seller'], createdAt: '2026-11-16T12:00:00Z', updatedAt: '2026-11-16T12:00:00Z' };
 

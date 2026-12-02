@@ -6,7 +6,7 @@ import { registrationDiagnostic } from './registrationDiagnostics';
 import { catalogRequestSummary, safeCorrelationId, type CatalogSource } from './requestDiagnostics';
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: JsonValue;
   token?: string;
   query?: Readonly<Record<string, string | number | undefined>>;
@@ -67,7 +67,8 @@ export class HttpClient {
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
     const freshOrderRead = method === 'GET' && options.token !== undefined && (path.startsWith('/api/v1/orders/') || path === '/api/v1/sellers/me/orders');
-    if (freshOrderRead) headers['Cache-Control'] = 'no-cache';
+    const freshPrivateRead = freshOrderRead || (method === 'GET' && options.token !== undefined && ['/api/v1/auth/me', '/api/v1/users/me', '/api/v1/sellers/me'].includes(path));
+    if (freshPrivateRead) headers['Cache-Control'] = 'no-cache';
     if (options.idempotencyKey !== undefined) {
       if (path !== '/api/v1/orders' || method !== 'POST' || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(options.idempotencyKey)) throw new ApiError('validation', 'No se pudo preparar la compra. Vuelve a seleccionar el alimento.');
       headers['Idempotency-Key'] = options.idempotencyKey;
@@ -90,7 +91,7 @@ export class HttpClient {
         // Soporte nativo de redirects debe verificarse; nunca usar endpoints que hagan downgrade.
         redirect: 'error',
         credentials: 'omit',
-        ...(freshOrderRead ? { cache: 'no-store' as const } : {}),
+        ...(freshPrivateRead ? { cache: 'no-store' as const } : {}),
       });
       // Capture the actual status even when parsing or expected-status checks later fail.
       if (registration) registrationDiagnostic({ event: 'response', status: response.status });

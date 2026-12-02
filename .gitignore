@@ -45,3 +45,9 @@ example
 # generated native folders
 /ios
 /android
+# Historical local-only deletion pilot files; never stage with the general release.
+/account-deletion-expo-go.local.json
+/docs/ELIMINACION_EXPO_GO_PILOTO.md
+/docs/ELIMINACION_ANDROID_LOCAL.md
+/scripts/check-account-deletion-local.cjs
+/google-services.json

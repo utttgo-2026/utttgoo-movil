@@ -1,6 +1,6 @@
 import type { User } from '@/types/models';
-import type { SellerActivationRequest, SellerActiveResponse, UserPatch, CreateProductRequest, ProductResponse, ProductPatch, CreateOrderRequest, ProductAvailabilityRequest } from '@/types/api';
-import { institutionalEmail, requirePassword } from '@/utils/apiValidation';
+import type { SellerActivationRequest, SellerActiveResponse, SellerPatch, UserPatch, CreateProductRequest, ProductResponse, ProductPatch, CreateOrderRequest, ProductAvailabilityRequest } from '@/types/api';
+import { institutionalEmail, requirePassword, sellerProfilePatchBody, userPatchBody } from '@/utils/apiValidation';
 
 import { authService } from './api/authService';
 import { ApiError } from './api/errors';
@@ -14,19 +14,31 @@ import { sellerService } from './api/sellerService';
 import { activationBody } from '@/utils/sellerValidation';
 import { createProductBody, productPatchBody, productAvailabilityBody, productService, MAX_PRODUCT_PAGE_SIZE } from './api/productService';
 import { categoryService } from './api/categoryService';
+import { sellerActiveResponse } from './api/catalogContracts';
 import { createOrderBody, orderService } from './api/orderService';
 import { mediaPr33Client, requireRealProductMedia } from './api/mediaPr33Client';
 import type { LocalProductPhoto } from './productPhoto';
 import * as Crypto from 'expo-crypto';
 import { sellerOrderTransitions, validDeliveryToken, type OrderPr27, type OrderStatus, type SellerOrderTarget } from './api/orderContractsPr27';
 import { orderDiagnostic } from './api/orderDiagnostics';
+import { orderJournal, type OrderIntent, type OrderJournal } from './orderJournal';
+import { AccountDeletion, deletionAuthFreshness, deletionFingerprint, deletionStore, type DeletionStore } from './accountDeletion';
+import type { DeletionTransport } from './api/accountDeletionTransport';
+import { getApiBaseUrl } from './api/config';
+import { createAccountDeletionService } from './api/accountDeletionService';
+import { DeletionReauthError, deletionReauthError, type ReauthStage } from './api/deletionReauthError';
+import { devicePushService } from './api/devicePushService';
+import type { PushStatus, PushPermissionStatus } from './push/devicePushRegistration';
 
 interface AuthSessionDependencies {
   storage: SessionStorage;
-  auth: typeof authService;
+  auth: Omit<typeof authService, 'logout'> & Partial<Pick<typeof authService, 'logout'>>;
+  journal: OrderJournal;
   users: typeof userService;
   contract: SessionContract | null;
   assertSecureTransport: () => void;
+  deletion?: { store: DeletionStore; transport?: DeletionTransport; origin: () => string; reauthenticate?: (email: string, password: string) => ReturnType<typeof authService.login> };
+  push?: typeof devicePushService;
 }
 export type SellerSessionResult = { kind: 'missing'; status: 404; roleSynced: false; seller?: never; user?: never } |
   { kind: 'active'; status: number; seller: SellerActiveResponse; roleSynced: boolean; user?: User; reconciled?: true };
@@ -38,6 +50,7 @@ export class AuthSession {
   private registrationInFlight = false;
   private readonly unresolvedRegistrationEmails = new Set<string>();
   private token: string | null = null;
+  private logoutInFlight?: Promise<{ revocationPending: boolean }>;
   private profileRevision = 0;
   private sellerBusy = false;
   private sellerSubmitted = false;
@@ -48,13 +61,172 @@ export class AuthSession {
   private readonly uncertain = new Set<string>();
   private readonly productOwners = new Map<string, string>();
   private mediaAttempt?: { generation: number; mediaAssetId?: string };
-  private readonly orderKeys = new Map<string, string>();
   private readonly confirmedOrders = new Set<string>();
-  private readonly orderWritesUnknown = new Set<string>();
   private readonly scannedCredentials = new Set<string>(); // Digests only, never raw QR tokens.
   private readonly qrIssues = new Map<string, { started: number; count: number; last: number }>();
+  private pushStatus: PushStatus = 'unsupported';
 
-  constructor(private readonly deps: AuthSessionDependencies) {}
+  readonly deletion?: AccountDeletion;
+  private deletionReauth?: { identity: User; generation: number; token: string; activeToken: string; passwordLoginStartedAt: number };
+  private deletionReauthRevision = 0;
+
+  constructor(private readonly deps: AuthSessionDependencies) {
+    const config = deps.deletion;
+    if (config) this.deletion = new AccountDeletion(config.store, config.transport, async ({ fingerprint, origin, account }) => {
+      if (config.origin() !== origin || !deps.storage.retireMatching) throw new Error('No pudimos retirar la sesión de la cuenta.');
+      const generation = this.generation;
+      const active = this.token;
+      const matches = active !== null && await deletionFingerprint(active) === fingerprint;
+      this.checkCurrent(generation);
+      await deps.storage.retireMatching(fingerprint, deletionFingerprint);
+      this.checkCurrent(generation);
+      await deps.journal.clearAccount?.(account);
+      this.checkCurrent(generation);
+      await devicePushService.forgetAccount(account);
+      this.checkCurrent(generation);
+      if (matches) {
+        this.token = null; this.deletionReauth = undefined;
+        this.productOwners.clear(); this.resetOrderSession(); this.mediaAttempt = undefined; pendingRegistration.reset();
+      }
+    });
+  }
+
+  async reauthenticateDeletion(account: string, email: string, password: string) {
+    if (!this.deletion?.canStart(account) || this.deletion.restricted || this.deletion.busy) throw new DeletionReauthError('permit', 'permit');
+    const active = this.token;
+    if (!active) throw new DeletionReauthError('session', 'current-auth-me');
+    const generation = this.generation;
+    this.cancelDeletionReauth();
+    const attempt = this.deletionReauthRevision;
+    let phase: 'current' | 'login' | 'new' = 'current';
+    let stage: ReauthStage = 'current-auth-me';
+    try {
+      this.checkCurrent(generation);
+      this.deps.assertSecureTransport();
+      const contract = requireSessionContract(this.deps.contract);
+      const current = await this.validatedUser(active, contract, generation, undefined, undefined, (step) => {
+        stage = step === 'identity-match' ? step : `current-${step}`;
+      });
+      stage = 'identity-match';
+      if (current.id !== account || current.email !== institutionalEmail(email)) throw new DeletionReauthError('identity');
+      phase = 'login';
+      stage = 'login';
+      const validatedPassword = requirePassword(password);
+      const reauthenticate = this.deps.deletion?.reauthenticate;
+      const passwordLoginStartedAt = Date.now() / 1000;
+      const response = await (reauthenticate ? reauthenticate(current.email, validatedPassword) : this.deps.auth.login({ email: current.email, password: validatedPassword }));
+      this.checkCurrent(generation);
+      stage = 'login-response';
+      const token = contract.decodeLogin(response.data);
+      stage = 'jwt-auth-time';
+      const freshness = deletionAuthFreshness(token, Date.now() / 1000, passwordLoginStartedAt);
+      if (freshness !== 'recent' && freshness !== 'recent-password-iat') throw new DeletionReauthError(freshness === 'missing' ? 'authTimeMissing' : freshness === 'stale' ? 'authTimeStale' : 'freshness');
+      phase = 'new';
+      await this.validatedUser(token, contract, generation, current, undefined, (step) => {
+        stage = step === 'identity-match' ? step : `new-${step}`;
+      });
+      stage = 'final-check';
+      if (attempt !== this.deletionReauthRevision) throw new DeletionReauthError('cancelled');
+      if (!this.deletion.canStart(account) || this.deletion.restricted || this.deletion.busy) throw new DeletionReauthError('permit');
+      // The server requires a password-login marker for this exact token (PR #77).
+      this.deletionReauth = { identity: current, generation, token, activeToken: active, passwordLoginStartedAt };
+      return 'verified' as const;
+    } catch (error) { throw deletionReauthError(error, phase, stage); }
+  }
+
+  cancelDeletionReauth() { ++this.deletionReauthRevision; this.deletionReauth = undefined; }
+
+  async submitDeletion(account: string) {
+    if (!this.deletion?.canStart(account) || !this.deps.deletion) throw new Error('La eliminación de cuenta no está habilitada.');
+    const proofOfAuth = this.deletionReauth;
+    this.deletionReauth = undefined;
+    const active = this.token;
+    if (!active || !proofOfAuth || proofOfAuth.identity.id !== account || this.commerceBusy || this.sellerBusy) throw new Error('Confirma de nuevo tu sesión antes de continuar.');
+    const revision = this.deletionReauthRevision;
+    const check = () => {
+      this.checkCurrent(proofOfAuth.generation);
+      if (this.token !== proofOfAuth.activeToken || revision !== this.deletionReauthRevision) throw new DeletionReauthError('cancelled');
+    };
+    const fresh = () => {
+      const result = deletionAuthFreshness(proofOfAuth.token, Date.now() / 1000, proofOfAuth.passwordLoginStartedAt);
+      return result === 'recent' || result === 'recent-password-iat';
+    };
+    check();
+    if (!fresh()) throw new Error('Vuelve a confirmar tu identidad.');
+    await this.validatedUser(proofOfAuth.token, requireSessionContract(this.deps.contract), proofOfAuth.generation, proofOfAuth.identity);
+    check();
+    if (!fresh()) throw new Error('Vuelve a confirmar tu identidad.');
+    const fingerprint = await deletionFingerprint(active);
+    check();
+    if (this.commerceBusy || this.sellerBusy) throw new Error('Espera a que termine la operación actual.');
+    await this.deletion.submit({ account, token: proofOfAuth.token, origin: this.deps.deletion.origin(), fingerprint }, check,
+      () => revision === this.deletionReauthRevision && fresh(), () => this.checkCurrent(proofOfAuth.generation));
+  }
+
+  async refreshDeletion() {
+    const generation = this.generation;
+    await this.deletion?.refresh(() => this.checkCurrent(generation));
+  }
+
+  async syncOrderPush(requestPermission: boolean, nativeToken?: string): Promise<PushStatus> {
+    const token = this.token;
+    if (!token || !devicePushService.isSupported()) return this.pushStatus = 'unsupported';
+    const generation = this.generation;
+    try {
+      const user = await this.validatedUser(token, requireSessionContract(this.deps.contract), generation);
+      this.checkCurrent(generation);
+      const permission: PushPermissionStatus = await devicePushService.permission(requestPermission);
+      this.checkCurrent(generation);
+      if (permission !== 'granted') return this.pushStatus = devicePushService.statusFromPermission(permission);
+      const fcmToken = nativeToken ?? await devicePushService.nativeToken();
+      this.checkCurrent(generation);
+      if (!fcmToken) return this.pushStatus = 'error';
+      this.pushStatus = await devicePushService.sync(user.id, token, fcmToken);
+      this.checkCurrent(generation);
+      return this.pushStatus;
+    } catch { return this.pushStatus = 'error'; }
+  }
+
+  async validatePushOrder(orderId: string, audience: 'buyer' | 'seller'): Promise<boolean> {
+    if (!/^[a-f\d]{24}$/i.test(orderId)) return false;
+    try {
+      return await this.commerce('order', async (token, user, check) => {
+        let sellerId: string | undefined;
+        if (audience === 'seller') {
+          if (user.role !== 'seller') throw new ApiError('http', 'El pedido no pertenece a un vendedor activo.', 403);
+          sellerId = (await this.activeSeller(token, user, check)).sellerId;
+        }
+        const order = await orderService.detail(token, orderId, audience === 'seller' ? 'seller-order-detail' : 'buyer-order-detail');
+        check();
+        if ((audience === 'buyer' && order.buyerId !== user.id) ||
+            (audience === 'seller' && user.role !== 'seller')) throw new ApiError('http', 'El pedido no pertenece a esta cuenta.', 403);
+        if (audience === 'seller' && order.sellerId !== sellerId) throw new ApiError('http', 'El pedido no pertenece a este negocio.', 403);
+        return true;
+      }, undefined, true);
+    } catch { return false; }
+  }
+
+  private assertNoDeletion() {
+    if (this.deletion?.restricted || this.deletion?.busy) throw new Error('Primero revisa la solicitud de cierre de cuenta.');
+  }
+
+  private readonly invalidationListeners = new Set<() => void>();
+
+  subscribeInvalidation(listener: () => void) {
+    this.invalidationListeners.add(listener);
+    return () => { this.invalidationListeners.delete(listener); };
+  }
+
+  private async invalidateUnauthorized(generation: number, error: unknown) {
+    if (generation !== this.generation || !(error instanceof ApiError) || error.status !== 401 || error.code === 'S3_UPLOAD_FAILED') return;
+    ++this.generation;
+    this.token = null;
+    this.productOwners.clear(); this.resetOrderSession(); this.mediaAttempt = undefined;
+    pendingRegistration.reset();
+    const clearing = this.deps.storage.clear();
+    this.invalidationListeners.forEach((listener) => listener());
+    await clearing;
+  }
 
   private checkCurrent(generation: number, profileRevision?: number): void {
     if (generation !== this.generation || (profileRevision !== undefined && profileRevision !== this.profileRevision)) {
@@ -66,35 +238,72 @@ export class AuthSession {
   cancelPendingOperations(): void {
     ++this.generation;
     this.token = null;
+    this.cancelDeletionReauth();
   }
 
-  private async validatedUser(token: string, contract: SessionContract, generation: number, expected?: User, profileRevision?: number): Promise<User> {
+  private async validatedUser(token: string, contract: SessionContract, generation: number, expected?: User, profileRevision?: number,
+    reportStage?: (stage: 'auth-me' | 'users-me' | 'identity-match') => void): Promise<User> {
     const profileContract = requireProfileContract(contract);
+    reportStage?.('auth-me');
     const authResponse = await this.deps.auth.getMe(token);
     this.checkCurrent(generation, profileRevision);
     const identity = profileContract.decodeIdentity(authResponse.data);
     if (expected && (expected.id !== identity.id || expected.email !== identity.email || expected.role !== identity.role)) {
+      reportStage?.('identity-match');
       throw new ApiError('invalid_response', 'La identidad autenticada no coincide con la respuesta de login.');
     }
+    reportStage?.('users-me');
     const profileResponse = await this.deps.users.getMe(token);
     this.checkCurrent(generation, profileRevision);
     return profileContract.decodeProfile(profileResponse.data, identity);
   }
 
   async restore(): Promise<User | null> {
+    if (this.deletion?.busy) return null;
     const generation = ++this.generation;
+    this.cancelDeletionReauth();
     this.sellerSubmitted = false; this.sellerOutcomeUnknown = false;
     // Restoring the same coordinator is not evidence that an uncertain POST failed.
     this.productOwners.clear();
     this.token = null;
+    if (this.logoutInFlight) await this.logoutInFlight;
+    this.checkCurrent(generation);
+    if (this.deletion && !this.deps.deletion?.store.forAccount) {
+      await this.deletion.restore(() => this.checkCurrent(generation));
+      this.checkCurrent(generation);
+      if (this.deletion.restricted || this.deletion.snapshot().kind === 'Completed') return null;
+    }
     const token = await this.deps.storage.read();
     this.checkCurrent(generation);
-    if (!token) return null;
+    if (!token) {
+      if (this.deletion && this.deps.deletion?.store.forAccount) {
+        const account = await this.deletion.findPendingAccount(null, this.deps.deletion.origin());
+        this.checkCurrent(generation);
+        if (account) await this.deletion.selectAccount(account, this.deps.deletion.origin(), () => this.checkCurrent(generation));
+      }
+      return null;
+    }
     this.deps.assertSecureTransport();
     const contract = requireSessionContract(this.deps.contract);
+    if (this.deletion && this.deps.deletion?.store.forAccount) {
+      const fingerprint = await deletionFingerprint(token);
+      this.checkCurrent(generation);
+      const pendingAccount = await this.deletion.findPendingAccount(fingerprint, this.deps.deletion.origin());
+      this.checkCurrent(generation);
+      if (pendingAccount) {
+        await this.deletion.selectAccount(pendingAccount, this.deps.deletion.origin(), () => this.checkCurrent(generation));
+        this.checkCurrent(generation);
+        if (this.deletion.restricted || this.deletion.snapshot().kind === 'Completed') return null;
+      }
+    }
     try {
       const user = await this.validatedUser(token, contract, generation);
       this.checkCurrent(generation);
+      if (this.deletion && this.deps.deletion?.store.forAccount) {
+        await this.deletion.selectAccount(user.id, this.deps.deletion.origin(), () => this.checkCurrent(generation));
+        this.checkCurrent(generation);
+        if (this.deletion.restricted || this.deletion.snapshot().kind === 'Completed') return null;
+      }
       this.token = token;
       return user;
     } catch (error) {
@@ -106,12 +315,20 @@ export class AuthSession {
   }
 
   async login(email: string, password: string): Promise<User> {
+    if (this.deletion?.busy) throw new ApiError('validation', 'Espera a que termine la operación de cierre.');
     const generation = ++this.generation;
+    this.cancelDeletionReauth();
+    if (this.deletion && !this.deps.deletion?.store.forAccount) await this.deletion.assertOrdinarySession();
+    this.checkCurrent(generation);
     this.sellerSubmitted = false; this.sellerOutcomeUnknown = false;
     this.submitted.clear(); this.uncertain.clear();
     this.productOwners.clear();
     this.resetOrderSession();
     this.token = null;
+    if (this.logoutInFlight) await this.logoutInFlight.catch(() => undefined);
+    this.checkCurrent(generation);
+    if (this.deps.storage.retireForLogin) await this.deps.storage.retireForLogin();
+    this.checkCurrent(generation);
     const normalized = institutionalEmail(email);
     const validatedPassword = requirePassword(password);
     this.deps.assertSecureTransport();
@@ -123,6 +340,13 @@ export class AuthSession {
     const expected = contract.decodeLoginUser?.(response.data, normalized);
     const user = await this.validatedUser(token, contract, generation, expected);
     this.checkCurrent(generation);
+    if (this.deletion && this.deps.deletion?.store.forAccount) {
+      await this.deletion.selectAccount(user.id, this.deps.deletion.origin(), () => this.checkCurrent(generation));
+      this.checkCurrent(generation);
+      if (this.deletion.restricted || this.deletion.snapshot().kind === 'Completed') {
+        throw new ApiError('validation', 'Esta cuenta tiene una solicitud de eliminación pendiente. Consulta el seguimiento antes de continuar.');
+      }
+    }
     await this.deps.storage.save(token);
     this.checkCurrent(generation);
     this.token = token;
@@ -133,6 +357,7 @@ export class AuthSession {
   }
 
   async register(displayName: string, email: string, password: string): Promise<void> {
+    this.assertNoDeletion();
     const normalized = institutionalEmail(email);
     const validatedPassword = requirePassword(password);
     if (this.unresolvedRegistrationEmails.has(normalized)) throw this.registrationUncertain();
@@ -167,6 +392,7 @@ export class AuthSession {
   }
 
   async refreshProfile(patch?: UserPatch): Promise<User> {
+    this.assertNoDeletion();
     this.deps.assertSecureTransport();
     const contract = requireSessionContract(this.deps.contract);
     if (!this.token) throw new ApiError('unauthenticated', 'Inicia sesión para consultar tu perfil.');
@@ -181,16 +407,17 @@ export class AuthSession {
       }
       return await this.validatedUser(token, contract, generation, undefined, profileRevision);
     } catch (error) {
-      this.checkCurrent(generation, profileRevision);
-      if (error instanceof ApiError && error.status === 401) {
-        this.token = null;
-        await this.deps.storage.clear();
-      }
+      this.checkCurrent(generation);
+      await this.invalidateUnauthorized(generation, error);
       throw error;
     }
   }
 
-  async logout(): Promise<void> {
+  async logout(): Promise<{ revocationPending: boolean }> {
+    this.assertNoDeletion();
+    this.cancelDeletionReauth();
+    if (this.logoutInFlight) return this.logoutInFlight;
+    const token = this.token;
     ++this.generation;
     this.token = null;
     this.sellerSubmitted = false;
@@ -198,13 +425,30 @@ export class AuthSession {
     this.submitted.clear();
     this.uncertain.clear();
     this.productOwners.clear();
+    this.mediaAttempt = undefined;
     this.resetOrderSession();
     pendingRegistration.reset();
-    await this.deps.storage.clear();
+    await (this.deps.push ?? devicePushService).markSignedOut().catch(() => undefined);
+    const push = this.deps.push ?? devicePushService;
+    const completion = (async () => {
+      // Unlink with the active JWT before revoking it. A failed unlink stays in SecureStore for reconciliation.
+      const unlinked = token ? await push.unregister(token).catch(() => false) : false;
+      if (unlinked) await push.forgetCurrent().catch(() => undefined);
+      const [local, remote] = await Promise.allSettled([
+        this.deps.storage.clear(),
+        token && this.deps.auth.logout ? this.deps.auth.logout(token) : Promise.resolve(),
+      ]);
+      if (local.status === 'rejected') throw local.reason;
+      return { revocationPending: !unlinked || (remote.status === 'rejected' && !(remote.reason instanceof ApiError && remote.reason.status === 401)) };
+    })();
+    this.logoutInFlight = completion;
+    try { return await completion; }
+    finally { if (this.logoutInFlight === completion) this.logoutInFlight = undefined; }
   }
 
   /** Private commerce shares the AWS session; no JWT is returned to React. */
   private async commerce<T>(scope: 'product' | 'order', operation: (token: string, user: User, check: () => void, dispatch: () => void) => Promise<T>, postKey?: string, readOnly = false): Promise<T> {
+    this.assertNoDeletion();
     this.deps.assertSecureTransport();
     if (!this.token) throw new ApiError('unauthenticated', 'Inicia sesión para continuar.');
     if (this.commerceBusy && !readOnly) throw new ApiError('validation', 'Ya hay una operación comercial en curso.');
@@ -220,7 +464,10 @@ export class AuthSession {
     }
     const generation = this.generation;
     const token = this.token;
-    const check = () => this.checkCurrent(generation);
+    const check = () => {
+      this.checkCurrent(generation);
+      if (this.deletion?.restricted) throw new ApiError('cancelled', 'La cuenta tiene una solicitud de cierre en curso.');
+    };
     let dispatched = false;
     if (!readOnly) this.commerceBusy = true;
     try {
@@ -241,7 +488,7 @@ export class AuthSession {
           throw uncertainError;
         }
       }
-      if (error instanceof ApiError && error.status === 401 && error.code !== 'S3_UPLOAD_FAILED') { this.token = null; await this.deps.storage.clear(); }
+      await this.invalidateUnauthorized(generation, error);
       throw error;
     } finally { if (!readOnly) this.commerceBusy = false; }
   }
@@ -251,6 +498,54 @@ export class AuthSession {
     const response = await sellerService.getMe(token);
     check();
     return response.data;
+  }
+
+  async editOwnProfile(expectedAccount: string, patch?: UserPatch) {
+    const body = patch === undefined ? undefined : userPatchBody(patch);
+    return this.commerce('product', async (token, user, check) => {
+      if (user.id !== expectedAccount) throw new ApiError('cancelled', 'La cuenta cambió. Abre de nuevo tu perfil.');
+      if (!body) return user;
+      const contract = requireSessionContract(this.deps.contract);
+      const matches = (value: User) => (body.displayName === undefined || value.fullName === body.displayName) && (body.phone === undefined || value.phone === body.phone);
+      return this.checkedProfileWrite(async (acknowledge) => {
+        const response = await this.deps.users.updateMe(token, body); acknowledge(); check();
+        const accepted = requireProfileContract(contract).decodeProfile(response.data, user);
+        const latest = await this.validatedUser(token, contract, this.generation, user); check();
+        if (!matches(accepted) || !matches(latest)) throw new ApiError('invalid_response', 'No se confirmaron todos los cambios del perfil.');
+        return latest;
+      }, check);
+    }, undefined, !body);
+  }
+
+  async editOwnBusiness(expectedAccount: string, patch?: SellerPatch, expectedSeller?: string) {
+    const body = patch === undefined ? undefined : sellerProfilePatchBody(patch);
+    return this.commerce('product', async (token, user, check) => {
+      if (user.id !== expectedAccount) throw new ApiError('cancelled', 'La cuenta cambió. Abre de nuevo tu negocio.');
+      const before = await this.activeSeller(token, user, check); check();
+      if (!body) return before;
+      if (before.sellerId !== expectedSeller) throw new ApiError('http', 'El negocio cambió. Vuelve a consultarlo.', 403);
+      const matches = (value: SellerActiveResponse) => value.sellerId === before.sellerId &&
+        (['storeName', 'description', 'phone'] as const).every((field) => body[field] === undefined || value[field] === body[field]);
+      return this.checkedProfileWrite(async (acknowledge) => {
+        const response = await sellerService.updateMe(token, body); acknowledge(); check();
+        const accepted = sellerActiveResponse(response.data);
+        const latest = await this.activeSeller(token, user, check); check();
+        if (!matches(accepted) || !matches(latest)) throw new ApiError('invalid_response', 'No se confirmaron todos los cambios del negocio.');
+        return latest;
+      }, check);
+    }, undefined, !body);
+  }
+
+  private async checkedProfileWrite<T>(operation: (acknowledge: () => void) => Promise<T>, check: () => void) {
+    let acknowledged = false;
+    try { return await operation(() => { acknowledged = true; }); }
+    catch (error) {
+      check();
+      if (error instanceof ApiError && (error.status === 401 || (!acknowledged && this.definitiveOrderRejection(error)))) throw error;
+      const failure = new ApiError('invalid_response', 'No pudimos confirmar los cambios. Consulta los datos antes de volver a guardar.');
+      failure.outcomeUncertain = true;
+      throw failure;
+    }
   }
 
   async createProduct(input: CreateProductRequest) {
@@ -355,21 +650,42 @@ export class AuthSession {
   async createOrder(input: CreateOrderRequest, preparationId: string) {
     const body = createOrderBody(input);
     return this.commerce('order', async (token, user, check, dispatch) => {
+      if (await this.deps.journal.read(user.id)) throw this.pendingOrder();
+      check();
       const product = await productService.getById(body.productId); check();
       if (!product.isAvailable || product.status !== 'Active' || body.quantity > product.stock) throw new ApiError('validation', 'El producto no está disponible en la cantidad solicitada.');
-      let key = this.orderKeys.get(preparationId);
-      if (!key) {
-        key = Crypto.randomUUID();
-        if (typeof key !== 'string' || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(key)) throw new ApiError('configuration', 'No se pudo preparar la compra. Vuelve a seleccionar el alimento.');
-        this.orderKeys.set(preparationId, key);
-      }
+      const key = this.newIntentKey();
+      if (!await this.deps.journal.reserve(user.id, { key, kind: 'purchase' })) throw this.pendingOrder();
       dispatch();
-      const order = await orderService.create(token, body, key); check();
+      let order: OrderPr27;
+      try { order = await orderService.create(token, body, key); }
+      catch (error) {
+        if (this.definitiveOrderRejection(error)) await this.deps.journal.resolve(user.id, key);
+        throw error;
+      }
+      check();
       if (order.buyerId !== user.id || order.sellerId !== product.sellerId) throw new ApiError('invalid_response', 'El pedido no corresponde a la identidad o al producto seleccionado.');
+      await this.deps.journal.resolve(user.id, key); check();
       this.confirmedOrders.clear(); // Only the most recent purchase is expected on the newest page.
       this.confirmedOrders.add(order.orderId);
       return order;
     }, `order:${preparationId}`);
+  }
+
+  private newIntentKey() {
+    const key = Crypto.randomUUID();
+    if (typeof key !== 'string' || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(key)) throw new ApiError('configuration', 'No se pudo preparar la operación del pedido.');
+    return key;
+  }
+
+  private pendingOrder() {
+    const error = new ApiError('validation', 'Hay un pedido sin confirmar. Consulta tus pedidos y verifica el resultado con soporte antes de volver a enviar.');
+    error.code = 'ORDER_OUTCOME_UNCERTAIN';
+    return error;
+  }
+
+  private definitiveOrderRejection(error: unknown) {
+    return error instanceof ApiError && error.kind === 'http' && [400, 403, 404, 409, 422, 429].includes(error.status ?? 0);
   }
 
   async listBuyerOrders(page: number) {
@@ -388,9 +704,10 @@ export class AuthSession {
 
   async buyerOrder(orderId: string) {
     return this.commerce('order', async (token, user, check) => {
+      const intent = await this.deps.journal.read(user.id, orderId); check();
       const result = await orderService.detail(token, orderId); check();
       if (result.buyerId !== user.id) throw new ApiError('invalid_response', 'El pedido no corresponde a la sesión.');
-      this.orderWritesUnknown.delete(orderId);
+      await this.reconcileTransition(user.id, orderId, intent, result); check();
       return result;
     }, undefined, true);
   }
@@ -405,7 +722,7 @@ export class AuthSession {
   }
 
   private resetOrderSession() {
-    this.orderKeys.clear(); this.confirmedOrders.clear(); this.orderWritesUnknown.clear(); this.scannedCredentials.clear(); this.qrIssues.clear();
+    this.confirmedOrders.clear(); this.scannedCredentials.clear(); this.qrIssues.clear();
   }
 
   private async participantOrder(token: string, user: User, check: () => void, id: string, seller: boolean) {
@@ -417,9 +734,16 @@ export class AuthSession {
   }
   async sellerOrder(id: string) {
     return this.commerce('order', async (token, user, check) => {
+      const intent = await this.deps.journal.read(user.id, id); check();
       const order = await this.participantOrder(token, user, check, id, true);
-      this.orderWritesUnknown.delete(id); return order;
+      await this.reconcileTransition(user.id, id, intent, order); check(); return order;
     }, undefined, true);
+  }
+
+  private async reconcileTransition(account: string, id: string, intent: OrderIntent | null, result: OrderPr27) {
+    if (intent?.kind === 'transition' && result.orderId === id && result.status === intent.target && result.version > intent.version) {
+      await this.deps.journal.resolve(account, intent.key, id);
+    }
   }
   async issueDeliveryToken(id: string) {
     return this.commerce('order', async (token, user, check) => {
@@ -436,15 +760,20 @@ export class AuthSession {
 
   private async mutateOrder(id: string, seller: boolean, target: OrderPr27['status'], run: (token: string, order: OrderPr27) => Promise<{ version: number }>) {
     return this.commerce('order', async (token, user, check) => {
-      if (this.orderWritesUnknown.has(id)) {
-        const failure = new ApiError('validation', 'Actualiza el pedido para comprobar el resultado anterior antes de continuar.'); failure.outcomeUncertain = true; throw failure;
+      if (await this.deps.journal.read(user.id, id)) {
+        const failure = new ApiError('validation', 'El cambio anterior sigue sin confirmar. Actualiza el pedido o consulta a soporte antes de volver a intentar.');
+        failure.outcomeUncertain = true; throw failure;
       }
+      check();
       const before = await this.participantOrder(token, user, check, id, seller);
       if (target === 'CancelledByBuyer' ? before.status !== 'Pending' : target === 'Delivered' ? before.status !== 'Ready' : !sellerOrderTransitions[before.status]?.includes(target as SellerOrderTarget)) {
         const failure = new ApiError('validation', 'Esta acción ya no está disponible. El estado del pedido cambió.');
         failure.code = 'ORDER_STATE_CONFLICT'; throw failure;
       }
       let writeAccepted = false;
+      const intent: OrderIntent = { key: this.newIntentKey(), kind: 'transition', version: before.version, target };
+      if (!await this.deps.journal.reserve(user.id, intent, id)) throw this.pendingOrder();
+      check();
       try {
         const written = await run(token, before); check(); writeAccepted = true;
         const after = await this.participantOrder(token, user, check, id, seller);
@@ -453,13 +782,15 @@ export class AuthSession {
           orderDiagnostic(target === 'Delivered' ? 'delivery-confirmation' : seller ? 'status' : 'cancel', failure, undefined, { phase: 'readback-mismatch', transition: target, orderVersion: before.version });
           throw failure;
         }
+        await this.deps.journal.resolve(user.id, intent.key, id); check();
         return after;
       } catch (cause) {
         check();
-        if (!(cause instanceof ApiError) || (writeAccepted && cause.status !== 401) || ['network', 'timeout', 'invalid_response'].includes(cause.kind) || (cause.status ?? 0) >= 500) {
-          this.orderWritesUnknown.add(id);
+        if (cause instanceof ApiError && cause.status === 401) throw cause;
+        if (writeAccepted || !this.definitiveOrderRejection(cause)) {
           const failure = new ApiError('invalid_response', 'No pudimos confirmar el resultado. Actualiza el pedido antes de continuar.'); failure.outcomeUncertain = true; throw failure;
         }
+        await this.deps.journal.resolve(user.id, intent.key, id);
         throw cause;
       }
     });
@@ -494,6 +825,7 @@ export class AuthSession {
 
   /** Coalesce the complete lookup (including identity checks), not just its first HTTP request. */
   async sellerOperation(input?: SellerActivationRequest): Promise<SellerSessionResult> {
+    this.assertNoDeletion();
     this.deps.assertSecureTransport();
     if (!this.token) throw new ApiError('unauthenticated', 'Inicia sesión para administrar tu solicitud de vendedor.');
     if (!input && this.sellerLookup?.generation === this.generation) return this.sellerLookup.promise;
@@ -538,7 +870,9 @@ export class AuthSession {
       return await this.confirmedSellerResult(lookup.seller, status, token, generation);
     } catch (error) {
       this.checkCurrent(generation);
-      if (error instanceof ApiError && error.status === 401) { this.token = null; await this.deps.storage.clear(); }
+      if (error instanceof ApiError && error.status === 401) {
+        await this.invalidateUnauthorized(generation, error); throw error;
+      }
       const uncertainActivation = body && (!(error instanceof ApiError) || ['network', 'timeout', 'invalid_response'].includes(error.kind) || (error.status ?? 0) >= 500);
       if (uncertainActivation) {
         this.sellerOutcomeUnknown = true;
@@ -555,7 +889,7 @@ export class AuthSession {
           } catch (verificationError) {
             this.checkCurrent(generation);
             if (verificationError instanceof ApiError && verificationError.status === 401) {
-              this.token = null; await this.deps.storage.clear();
+              await this.invalidateUnauthorized(generation, verificationError);
               throw verificationError;
             }
             // Preserve the POST failure and the uncertain marker when the read cannot verify persistence.
@@ -583,9 +917,11 @@ export class AuthSession {
 export function createAuthSession(): AuthSession {
   return new AuthSession({
     storage: sessionStorage,
+    journal: orderJournal,
     auth: authService,
     users: userService,
     contract: sessionContract,
     assertSecureTransport: () => httpClient.assertSecureTransport(),
+    deletion: { store: deletionStore, origin: getApiBaseUrl, ...createAccountDeletionService() },
   });
 }

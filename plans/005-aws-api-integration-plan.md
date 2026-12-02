@@ -1,5 +1,54 @@
 # Plan 005 — AWS-API-INTEGRATION
 
+### Perfil y cierre de cuenta
+
+La migración v1 es aditiva y tolera cortes: SecureStore global permanece, el slot por cuenta se verifica antes de usarlo y un marcador reconciliado impide reactivar el registro antiguo. El puntero de seguimiento se vincula a la huella del JWT previo; una sesión B validada selecciona exclusivamente el slot B y no recibe el estado de A.
+
+Usar el origen configurado de la API y el JWT exacto de la reautenticación. Mantener el diario v1: recuperar operaciones posibles y limpieza pendiente sin reenvío; los marcadores terminales o reconciliados no son autorizaciones ni bloquean solicitudes nuevas.
+
+La presentación final traduce los estados internos a mensajes de usuario. El seguimiento permite consultar el estado sin volver a solicitar la eliminación. La reconciliación de pruebas queda fuera de las pantallas de usuario.
+
+Recalcular la elegibilidad al comenzar y terminar la ventana y al regresar a primer plano. Mostrar una marca de revisión y el modo del permiso cargado para distinguir un manifiesto anterior.
+
+Validar la constatación privada de Backend y la identidad activa, comprobar ausencia del diario y conservar el marcador consumido. Guardar un evento de reconciliación separado y verificable en SecureStore, ligado a un único permiso sucesor; solo entonces permitir su uso.
+
+Persistir el comprobante de conflicto antes de publicar el resultado. Un nuevo permiso revisado puede reconciliar exclusivamente un comprobante del permiso consumido correspondiente, archivando el diario original sin GET adicional. Un diario incierto no puede tomar esa rama; sin comprobante ni diario previo conservado, mantener el bloqueo.
+
+Conservar en memoria solo la hora local de la respuesta contractual de conflicto para el diagnóstico; no persistirla ni inferir un conflicto a partir de la recuperación.
+
+Reconciliación explícita del piloto: comprobar de nuevo el GET, archivar y verificar el diario en SecureStore, escribir el marcador de reconciliación y restaurar sesión. El nuevo permiso local consume su propia clave y exige un UUID/proof distintos. Separar la cancelación del formulario de las comprobaciones posteriores al despacho para no perder un resultado al cambiar de pantalla.
+
+Clasificar únicamente los rechazos probados antes del transporte como `beforeDispatch`, con código seguro persistido; admitir que un fallo de red o un marcador histórico `possible` no acredita entrega ni ausencia de despacho. El siguiente intento solo puede reconciliarse por el flujo de seguimiento, sin restaurar el cupo.
+
+Publicar fallos de lectura del diario o del GET como estado restringido con etapa, código local y HTTP sanitizados (detalle solo en desarrollo). En `follow-up` rechazar también métodos no GET en el transporte del piloto.
+
+Acotar `iat` al token devuelto por el login de reautenticación y a la ventana de esa solicitud. Mantener la credencial solo en memoria, verificar su perfil y vigencia otra vez al confirmar y exigir un nuevo login explícito si cambia la sesión o se invalida la credencial.
+
+Separar las etapas de verificación de sesión, login, `auth_time` e identidad; cotejar la marca de la pantalla con el bundle activo de Metro.
+
+Compartir la solicitud de login por contraseña entre sesión y piloto, conservar el transporte fijado al origen y clasificar errores según la fase, sin exponer el cuerpo de AWS ni reemplazar la sesión actual.
+
+Compartir `isRunningInExpoGo()` del SDK entre el diagnóstico y la selección del permiso Expo Go, conservando la detección independiente de la variante APK interna.
+
+Para diagnosticar el piloto, distinguir el manifiesto servido por Metro de `Constants.expoConfig` y del estado autenticado en el dispositivo. Mantener la elegibilidad de UI derivada de sesión autenticada y del coordinador, sin cambiar los gates de envío.
+
+Para la prueba por QR en Wi-Fi privada usar `expo start --go --offline`; verificar que el manifiesto Android servible por la IP Wi-Fi contiene el permiso esperado sin exponerlo en la salida.
+
+Expo Go carga exclusivamente la aprobación ignorada por Git en una ejecución local explícita de Metro; EAS no la incorpora al manifiesto.
+
+Usar `deletionEnabled` para presentar la acción de revisión; conservar los controles de identidad y despacho en AuthSession y el coordinador.
+
+El piloto Expo Go se configura por separado del APK aislado. `AuthSession` comprueba el ID exacto antes de reautenticar y antes de enviar; el coordinador consume el permiso en SecureStore y conserva seguimiento tras el intento. Retirar primero capacidad de despacho con `follow-up` si hay un resultado pendiente.
+
+La propuesta de piloto local con listener TCP, TLS y dobles firmantes fue histórica; ver el servicio general actual en `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+La aprobación del APK aislado se centraliza en `account-deletion-pilot.json`, nula para builds normales. Expo rechaza el perfil piloto sin aprobación; la app coteja el origen exacto antes de todo acceso API y excluye la verificación directa con Supabase en esa variante.
+
+El transporte de baja se resuelve desde una aprobación de origen revisada en código y un APK interno separado de Android; la aprobación está vacía en el árbol actual. Normalizar únicamente las dos formas confirmadas del objeto de purga y validar el positivo en staging antes de activar. Ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+La continuación de baja usa UUID/prueba nativa y registro previo en SecureStore, reautenticación sin sustituir sesión, bloqueo raíz de navegación y retiro por huella de credencial. Validar DTO y despliegue antes de conectar el transporte; ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+Adaptar formularios UI-026/UI-030 a campos contratados; reusar AuthSession, verificación de generación y exclusión de escrituras. Separar el editor de la consulta global que desmonta rutas durante restauración. Implementar configuración con confirmación explícita informativa; documentar faltantes de API-005 y verificar con mocks.
+
 ## Información General
 - **Spec**: 005-aws-api-integration
 - **Versión**: 1.0
@@ -102,3 +151,5 @@ Contrastar OpenAPI y código backend de login; pulir pantalla reutilizando entra
 Reutilizar SDK/store y mantener el layout de Figma; representar el código con seis casillas sobre una entrada accesible. Cerrar registro aceptado y volver al Login existente mediante dismissTo, consumiendo el correo efímero al foco. Validar Back y login pendiente/activo mediante mocks.
 ### Paso obligatorio a OTP
 Unificar el éxito de Register en `replace('/verify-email')`, retirar el acuse alternativo y su hint pendiente obsoleto. Mantener la defensa del coordinador y el handoff verificado existente. Probar ambos modos y Atrás mediante Expo Router en memoria.
+### DevSecOps fase 1
+SecureStore: marcador no autenticable antes del borrado y diario por cuenta. Publicar invalidación del coordinador a Context sin depender de revisión del perfil. Para mutaciones a pedidos existentes exigir detalle posterior con estado solicitado y versión superior. Probar carreras y reinicio simulado; documentar contratos pendientes.

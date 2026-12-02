@@ -4,6 +4,8 @@ import { ApiError } from './api/errors';
 import { bearerToken } from '@/utils/apiValidation';
 
 const TOKEN_KEY = 'uttgo.aws.jwt';
+const SIGNED_OUT = 'signed-out:v1';
+let restoreBlocked = false;
 const options: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
@@ -12,6 +14,8 @@ export interface SessionStorage {
   read: () => Promise<string | null>;
   save: (token: string) => Promise<void>;
   clear: () => Promise<void>;
+  retireForLogin?: () => Promise<void>;
+  retireMatching?: (fingerprint: string, digest: (token: string) => Promise<string>) => Promise<void>;
 }
 
 // Serializa escritura y borrado: un login pendiente no puede reescribir después de logout.
@@ -31,12 +35,42 @@ function storedOperation<T>(operation: () => Promise<T>): Promise<T> {
 
 export const sessionStorage: SessionStorage = {
   read: () => storedOperation(async () => {
+    if (restoreBlocked) return null;
     const token = await SecureStore.getItemAsync(TOKEN_KEY, options);
-    return token === null ? null : bearerToken(token);
+    return token === null || token === SIGNED_OUT ? null : bearerToken(token);
   }),
   save: (token) => {
     const validated = bearerToken(token);
-    return storedOperation(() => SecureStore.setItemAsync(TOKEN_KEY, validated, options));
+    return storedOperation(async () => {
+      await SecureStore.setItemAsync(TOKEN_KEY, validated, options);
+      restoreBlocked = false;
+    });
   },
-  clear: () => storedOperation(() => SecureStore.deleteItemAsync(TOKEN_KEY, options)),
+  clear: () => {
+    restoreBlocked = true;
+    return storedOperation(retireToken);
+  },
+  retireForLogin: () => {
+    restoreBlocked = true;
+    return storedOperation(async () => {
+      restoreBlocked = true;
+      const token = await SecureStore.getItemAsync(TOKEN_KEY, options);
+      if (token !== null && token !== SIGNED_OUT) await retireToken();
+      else restoreBlocked = false;
+    });
+  },
+  retireMatching: (fingerprint, digest) => storedOperation(async () => {
+    const token = await SecureStore.getItemAsync(TOKEN_KEY, options);
+    if (token !== null && token !== SIGNED_OUT && await digest(token) === fingerprint) await retireToken();
+  }),
 };
+
+async function retireToken() {
+  restoreBlocked = true;
+  let overwritten = false;
+  try { await SecureStore.setItemAsync(TOKEN_KEY, SIGNED_OUT, options); overwritten = true; }
+  catch { /* A successful delete can still retire the credential. */ }
+  try { await SecureStore.deleteItemAsync(TOKEN_KEY, options); }
+  catch (error) { if (!overwritten) throw error; }
+  restoreBlocked = false;
+}

@@ -1,5 +1,83 @@
 # UTTT-Go Móvil — SDD Change Log
 
+## Verificación local para HRDCORE — 2026-12-02
+
+Se alinearon `expo`, `@expo/ui`, `expo-file-system`, `expo-notifications` y `expo-router` con las versiones recomendadas del SDK 58. TypeScript sin errores, Jest 991/991 en 72 suites, lint con 0 errores y 21 avisos previos, Expo Doctor 20/20 y bundle Android de Hermes generado. La prueba física documentada hasta «Verificar identidad» corresponde a una revisión anterior; falta confirmar la revisión actual en Expo Go. La entrega real de notificaciones requiere un build Android con Firebase.
+
+**Excepción autorizada por el mantenedor (2026-12-02):** se permite el commit y push de esta revisión a `HRDCORE` con la prueba física de Expo Go pendiente. La autorización se limita a este push y no habilita un merge ni un release.
+
+## Aislamiento del diario de baja (005)
+
+El seguimiento se separa por hash de origen HTTPS e identidad validada. Los diarios v1 se copian y verifican sin borrado, los ambiguos bloquean nuevas bajas pero no el login de otras cuentas, y los `409` se archivan antes de otro intento. Un puntero de seguimiento y marcador de migración permiten reinicio/limpieza sin resucitar el v1; reserva serializada impide doble envío entre coordinadores. Pendiente verificación física de esta migración en dispositivo compartido; ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+## Baja propia en Expo Go y builds oficiales (005)
+
+`AuthSession` dispone del servicio HTTPS sin manifiesto especial ni autorización de prueba. Buyer, Seller y rol combinado requieren reautenticación y confirmación separada. Los registros v1 terminales no bloquean un nuevo intento manual; los pendientes se conservan. Suite vigente: 962 pruebas en 68 suites, TypeScript sin errores, Expo Doctor 20/20 y bundle Android HTTP 200. El mantenedor acreditó acceso físico a Verificar identidad con una cuenta distinta; faltan prueba completa del build general y aislamiento del diario `possible` de otra cuenta antes de distribución. Ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+Las pantallas de eliminación muestran únicamente advertencias, verificación de identidad, confirmación y seguimiento. Se retiraron marcas de versión, diagnósticos de transporte y acciones de reconciliación de la interfaz. La restricción de disponibilidad se conserva. 971 pruebas locales aprobadas y TypeScript limpio.
+
+El piloto de recuperación recalcula la elegibilidad al abrir/cerrar la ventana y volver a primer plano. El diagnóstico muestra el modo y las fechas UTC cargadas; el manifiesto y bundle Android de la revisión nueva se verificaron por LAN, no en el teléfono.
+
+La reconciliación excepcional del piloto requiere confirmación actual de Backend, identidad activa, diario ausente y permiso anterior consumido. Guarda un evento nuevo ligado al sucesor; no reconstruye el comprobante de `409` ni modifica diarios existentes.
+
+La reconciliación de un `409` con comprobante durable verifica y archiva el diario sin consultar la operación rechazada. El permiso local continúa en `follow-up` hasta verificar la evidencia en el dispositivo.
+
+El `409 ACTIVE_ORDER_CONFLICT` se guarda ahora como comprobante ligado al intento. Permite archivar el rechazo con un permiso sucesor revisado, pero no reconstruir un diario que la versión anterior retiró.
+
+El aviso de pedidos activos identifica la respuesta contractual `409 ACTIVE_ORDER_CONFLICT` y su hora UTC local en desarrollo. El diario de recuperación no recrea ese aviso.
+
+Recuperación explícita del piloto: GET 404 contractual y permiso anterior consumido permiten archivar el diario sin restablecerlo. El cambio de pantalla no cancela el tratamiento de una respuesta después de invocar el transporte.
+
+La baja distingue un rechazo comprobado antes de invocar el transporte de un resultado incierto. Un rechazo local conserva el diario y el permiso gastado y registra solo su código sanitizado. El intento histórico sigue en seguimiento exclusivo.
+
+El seguimiento de baja distingue consulta en curso, errores de GET y resultados confirmados. Un error conserva el registro seguro; el piloto en `follow-up` solo permite GET.
+
+PR #77/CD #291 habilita el uso del JWT exacto marcado por el login por contraseña. El móvil revalida vigencia e identidad antes de despachar y no sustituye la credencial por la sesión activa o renovada.
+
+Compatibilidad PR #76 en modo de solo verificación para `iat`: requiere respuesta al login por contraseña, emisión reciente y el mismo perfil. El guard publicado no distingue renovación y queda bloqueado el despacho con dicho token.
+
+Reautenticación de baja: marca `reauth-v3` en desarrollo y etapa, HTTP y código sanitizados ante fallos. Metro activo verificado sin el mensaje anterior; ejecución física pendiente.
+
+Reautenticación de baja comparte el login por contraseña y muestra causas sanitizadas por fase. La ausencia de `auth_time` ya no se presenta como contraseña incorrecta ni permite continuar.
+
+El piloto Expo Go usa `isRunningInExpoGo()` del SDK 58 para el diagnóstico y la selección del transporte. La regresión cubre Expo Go sin etiqueta `StoreClient` y un cliente Android sin módulo nativo Expo Go.
+
+Diagnóstico local de elegibilidad Expo Go: manifiesto, validez y caducidad del permiso, entorno, identidad validada y transporte. Se comprobó el manifiesto y origen del Metro activo; los predicados de la sesión afectada requieren comprobación en el teléfono.
+
+El piloto Expo Go admite QR por Wi-Fi privada mediante Metro `--offline`. El permiso local no se carga en túnel, proxy ni arranque normal. Manifiesto Android por IP Wi-Fi comprobado; prueba física pendiente.
+
+La aprobación temporal de Expo Go pasa a un archivo local ignorado por Git, cargado únicamente con el selector privado de Metro y fuera de EAS. 956 pruebas; falta el ID verificado de la cuenta desechable.
+
+La pantalla de cierre informa si el piloto no está habilitado para la sesión y solo presenta la acción de revisión cuando puede avanzar a reautenticación. La autorización Expo Go sigue nula hasta identificar la cuenta desechable.
+
+Piloto Expo Go Android para una cuenta desechable (registro histórico). La implementación actual está en `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+El piloto Android local dispone de un preflight de loopback de solo lectura y un recorrido E2E Buyer/Seller. Sigue deshabilitado hasta verificar el listener, el aislamiento y Android y recibir autorización explícita.
+
+## Preparación de piloto Android local (005)
+
+Aprobación y validación de origen compartidas entre Expo y el runtime (registro histórico del piloto local). La configuración actual está en `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+## Aislamiento para el futuro APK de baja (005)
+
+Snapshot de `main` contrastado con el OpenAPI servido. La configuración aprobada queda vacía: la compilación piloto falla sin aprobación y una configuración runtime piloto errónea no usa la API compartida ni el Supabase directo. Pasos de activación en `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+## Cableado piloto de baja (005)
+
+OpenAPI y CD #281 contrastados. Se reconoce el objeto de purga declarado y el alias del controlador. La fábrica solo instala el transporte con origen autorizado en código y APK interno dedicado; no hay origen aprobado aún. Ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+## Preparación de baja durable (005, transporte bloqueado)
+
+Se integra el coordinador, seguimiento en raíz y regresiones para Buyer/Seller con dobles. La instalación no dispone de transporte de baja: OpenAPI público no publica DTO ni `mediaPurgeStatus` y falta acreditar el despliegue. Ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+## Edición de perfil y revisión de cierre (005/007)
+
+Perfil personal Buyer/Seller y negocio Seller tienen editores separados con PATCH propio y confirmación tras relectura. Configuración ofrece revisión de cierre sin enviar solicitud; API-005 solo acredita en fuente una baja local que puede quedar parcial. Alineados nueve paquetes de SDK 58, con Expo Doctor 20/20 e instalación al día. 918 pruebas en 65 suites, TypeScript limpio, lint 0/21 y bundle Android HTTP 200. Evidencia y prueba física pendiente: `docs/PERFIL_Y_CIERRE_EXPO_GO.md`.
+
+## DevSecOps fase 1 — H01, M01, M02 y M05
+
+Diario durable para compras y cambios de pedido, generación invalidada por 401 vigente, revocación de logout y retiro de la credencial persistida. Los GET anteriores o no concluyentes ya no desbloquean una escritura. H01 mitigado localmente; recuperación por clave pendiente de contrato backend. Jest 902/902 en 65 suites, TypeScript limpio, lint 0 errores/21 avisos, Expo Doctor 20/20, diff check limpio y bundle Android HTTP 200. Sin mutaciones reales; prueba nativa pendiente.
+
 ## Registro → OTP obligatorio — en pruebas físicas
 
 Registro estándar y Beta comparten la sustitución del formulario por Verificar correo tras acuse; se elimina la salida Beta a Login pendiente, conservando su gate y diagnósticos. Títulos de OTP ajustados; Login explícito conserva solo correo efímero. Guía y SDD 005 actualizados. 894/894 pruebas, TypeScript limpio, lint 0 errores/21 avisos existentes, Doctor 20/20, diff check limpio y bundle Android 200. Prueba física, incluida navegación Atrás en Android, pendiente.

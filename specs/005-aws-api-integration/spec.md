@@ -1,5 +1,48 @@
 # Specification 005 — AWS-API-INTEGRATION
 
+### Perfil y cierre de cuenta
+
+El diario de eliminación se almacena bajo una clave derivada de origen HTTPS y cuenta validada; el diario global v1 se copia y verifica únicamente al acreditar el propietario. Un registro ambiguo bloquea nuevas bajas sin bloquear la navegación de otras cuentas. Los resultados inciertos se preservan sin replay; un comprobante `409` se archiva antes de que lo sustituya un intento nuevo.
+
+**Disponibilidad vigente:** todo Buyer, Seller o Buyer+Seller activo tiene acceso a la eliminación propia con servicio HTTPS y almacenamiento seguro. Las restricciones de piloto descritas en el historial ya no forman parte del producto. La baja nunca recibe un ID objetivo en la URL ni en el cuerpo.
+
+La interfaz de eliminación expone solo consecuencias, verificación con contraseña, confirmación y seguimiento. No expone diagnósticos, referencias de permisos ni recuperación excepcional, incluso en desarrollo. El acceso sigue determinado por AuthSession.
+
+El piloto muestra el modo y la ventana UTC del manifiesto cargado en desarrollo. La acción de reconciliación se habilita al abrir la ventana, independientemente de que DELETE siga bloqueado.
+
+Si falta el comprobante histórico, solo una constatación actual de Backend, ligada a cuenta, origen y permiso consumido, permite registrar un evento excepcional independiente. Un diario activo o ilegible impide esta vía; nunca se fabrica el `409` histórico.
+
+El `409 ACTIVE_ORDER_CONFLICT` observado en el DELETE queda ligado al diario de ese intento como rechazo definitivo. Su comprobante durable se puede archivar sin volver a consultar la operación rechazada. No se reconstruye un comprobante perdido a partir de un diario ausente, de un `404` o del estado de la lista de pedidos.
+
+El aviso de pedidos activos indica una respuesta `409 ACTIVE_ORDER_CONFLICT` observada por el cliente e informa cuándo se recibió en desarrollo. Restaurar el diario de seguimiento no recrea este aviso.
+
+Una autorización de recuperación revisada y distinta permite reconciliar el único diario anterior solo mediante GET con el proof original, `404 ACCOUNT_DELETION_NOT_FOUND` fresco y marcador anterior gastado. Conservar el diario original en archivo seguro antes de habilitar una nueva confirmación; un estado conocido del servidor impide reemplazar la operación.
+
+Una validación explícita antes de invocar `fetch` se distingue de un resultado de transporte incierto. El diario y el permiso de envío único se conservan en ambos casos; no se rearma un intento anterior sin evidencia verificable.
+
+En seguimiento, una consulta fallida se distingue del resultado incierto del envío. El `404` conserva el registro y no autoriza otro DELETE. El GET usa la prueba guardada sin Bearer.
+
+Compatibilidad PR #77: si no hay `auth_time`, `iat` solo se acepta en la respuesta del login explícito por contraseña y si `/auth/me` confirma la misma cuenta. DELETE usa ese JWT exacto; el servidor exige su marca Redis de login por contraseña.
+
+La reautenticación muestra la etapa y un código sanitizado ante un fallo; nunca muestra el cuerpo del servidor. La revisión del bundle se identifica solo en desarrollo.
+
+La reautenticación de baja diferencia rechazo de login, verificación de identidad y falta de autenticación reciente con mensajes sanitizados. JWT sin `auth_time` no habilita la confirmación final.
+
+Expo Go Android se identifica por el módulo nativo de Expo Go, no por la etiqueta de entorno de `expo-constants`. Los requisitos de cuenta y permiso no cambian.
+
+Si la UI de baja queda bloqueada en desarrollo, solo muestra predicados del manifiesto, origen, identidad validada y transporte; no expone valores sensibles ni activa el flujo.
+
+El permiso local Expo Go solo se carga al iniciar explícitamente Metro para Expo Go en LAN offline o localhost, sin túnel ni proxy. El origen y el ID autorizados siguen siendo requisitos independientes de la conexión de Metro.
+
+La revisión solo ofrece avanzar a reautenticación cuando el piloto está habilitado para la sesión; de lo contrario informa que no se envió una solicitud.
+
+Excepción temporal Expo Go Android para una sola cuenta desechable identificada por su `id` activo de `/auth/me`, con origen compartido fijo, aprobación revisada, caducidad y consumo durable por instalación antes de enviar. La aprobación se conserva nula mientras no exista el ID verificado; no forma parte de un build distribuido.
+
+El piloto Android local requería su propio entorno HTTPS (histórico). La eliminación general exige HTTPS para la API configurada; ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+La baja tiene implementación móvil verificable con dobles para operación persistida y seguimiento por prueba sin JWT. Sin aprobación revisada de un origen aislado, el perfil piloto no compila y ningún build normal dispone de transporte de baja. Si el origen runtime del APK piloto no coincide, tampoco se permite acceso a la API ordinaria. `Completed` habilita la limpieza local; la purga de fotografías se representa por separado. Evidencia: `docs/ELIMINACION_CUENTA_BUILD.md`.
+Buyer y Seller editan nombre y teléfono propios; Seller edita por separado nombre, descripción y teléfono del negocio. PATCH y lectura posterior deben concordar, sin campos de identidad ni privilegios. La configuración de cuenta explica y confirma la intención de cierre, pero no habilita DELETE hasta acreditar preflight, reautenticación y limpieza integral. No tratar listados parciales como elegibilidad.
+
 ## Candidato reapertura188 — ciclo de vida
 AuthProvider declara @refreshreset solo paradesarrollo; cambios delmódulo no conservan la clase vieja enuseState. Al desmontar, cancelPendingOperations invalida generación y tokenenmemoria delcoordinador sin borrarSecureStore ni llamarlogout. Contextrevision también se invalida, para descartar respuestastardías. El contrato lifecycle se valida en initializeasíncrono y fallo va a estadoblocked, no error no capturado. Getter obligatorio y autorizaciónAWS mantienen validación previa. El perfil/roles de reconciliación de seller incierto son GETreales de la mismaidentidad/JWT, nunca permisoslocales. No se atribuye a este cambio una solución física todavía no validada.
 
@@ -133,3 +176,5 @@ Conservar registro único AWS y verificación/reenvío Supabase existentes. Mant
 Contrato backend `docs/auth-mobile-integration.md:39–47`: seis dígitos; pendiente de corroboración del parámetro efectivo del Dashboard por el equipo. Una entrada nativa con seis casillas visuales admite escritura, pegado y autofill. Al verificar, mostrar «¡Correo verificado!» y cerrar el paso OTP al elegir «Iniciar sesión». Solo LoginService y su actualización condicional en MongoDB activan el perfil.
 ### Registro: paso OTP común
 El acuse válido de registro abre Verificar correo mediante sustitución del formulario, también en Beta autorizada. Esto reemplaza el antiguo desvío Beta a Login; se mantienen el gate de entorno/build y los diagnósticos sanitizados. Fallo o incertidumbre no avanzan. La salida OTP confirmada descarta esa pantalla y conserva solo el correo efímero para Login explícito.
+### DevSecOps fase 1 — sesiones y pedidos
+Invalidar generación al recibir 401 de la credencial vigente y revocar/borrar la sesión en logout. Antes de escribir pedidos, reservar una intención durable por cuenta; solo evidencia positiva o rechazo definitivo permite retirar el bloqueo. Una consulta anterior no reconcilia y la ausencia en bandejas no prueba nada. Sin replay automático.

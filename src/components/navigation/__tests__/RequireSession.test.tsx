@@ -39,6 +39,20 @@ describe('Límite de acceso006', () => {
     expect(mount).toHaveBeenCalled();
   });
 
+  test('un enlace a contenido privado queda bloqueado durante la baja aunque aún haya sesión', async () => {
+    const refresh = jest.fn().mockResolvedValue(undefined);
+    const auth: Partial<ReturnType<typeof useAuth>> = { status: 'authenticated', isAuthenticated: true, deletionRestricted: true, deletionTrackingAvailable: true,
+      deletionView: { kind: 'Processing', mediaPurgeStatus: 'Pending' }, refreshDeletion: refresh };
+    jest.mocked(useAuth).mockReturnValue(auth as ReturnType<typeof useAuth>);
+    const mount = jest.fn();
+    const view = await render(<RequireSession><PrivateContent onMount={mount} /></RequireSession>);
+    expect(mount).not.toHaveBeenCalled();
+    expect(view.getByText('La eliminación está en proceso.')).toBeOnTheScreen();
+    await fireEvent.press(view.getByRole('button', { name: 'Volver a consultar' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(view.queryByRole('button', { name: 'Iniciar sesión' })).toBeNull();
+  });
+
   test('error de ejecución tiene recuperación y diagnóstico sin mensaje/id/query sensibles', async () => {
     const log = jest.spyOn(console, 'info').mockImplementation(() => undefined);
     const retry = jest.fn();

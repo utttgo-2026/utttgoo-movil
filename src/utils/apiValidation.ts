@@ -50,8 +50,14 @@ export function assertAllowedFields(value: object, allowed: readonly string[]): 
 export function userPatchBody(patch: UserPatch): { [key: string]: string } {
   assertAllowedFields(patch, ['displayName', 'phone']);
   const body: { [key: string]: string } = {};
-  if (patch.displayName !== undefined) body.displayName = requiredText(patch.displayName);
-  if (patch.phone !== undefined) body.phone = requiredText(patch.phone);
+  if (patch.displayName !== undefined) {
+    body.displayName = requiredText(patch.displayName);
+    if (body.displayName.length > 100) throw new ApiError('validation', 'El nombre admite hasta 100 caracteres.');
+  }
+  if (patch.phone !== undefined) {
+    body.phone = requiredText(patch.phone);
+    if (!/^\+?[0-9]{10,15}$/.test(body.phone)) throw new ApiError('validation', 'Ingresa un teléfono de 10 a 15 dígitos, con + opcional y sin espacios.');
+  }
   if (!Object.keys(body).length) throw new ApiError('validation', 'Indica al menos un campo para actualizar.');
   return body;
 }
@@ -64,6 +70,15 @@ export function sellerBody(patch: SellerPatch, required = false): { [key: string
     if (required || patch[field] !== undefined) body[field] = requiredText(patch[field]);
   }
   if (!Object.keys(body).length) throw new ApiError('validation', 'Indica al menos un campo para actualizar.');
+  return body;
+}
+
+export function sellerProfilePatchBody(patch: SellerPatch) {
+  const body = sellerBody(patch);
+  if ((body.storeName?.length ?? 0) > 100 || (body.description?.length ?? 0) > 500 ||
+      (body.phone !== undefined && (body.phone.length < 3 || body.phone.length > 32))) {
+    throw new ApiError('validation', 'Revisa los límites: nombre hasta 100, descripción hasta 500 y teléfono de 3 a 32 caracteres.');
+  }
   return body;
 }
 
