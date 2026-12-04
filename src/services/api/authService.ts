@@ -3,15 +3,17 @@ import { assertAllowedFields, bearerToken, institutionalEmail, registrationName,
 
 import { httpClient } from './httpClient';
 
+export function passwordLogin(input: LoginRequest, client = httpClient) {
+  assertAllowedFields(input, ['email', 'password']);
+  return client.request('/api/v1/auth/login', {
+    method: 'POST',
+    body: { email: institutionalEmail(input.email), password: requirePassword(input.password) },
+    expectedStatuses: [200],
+  });
+}
+
 export const authService = {
-  login(input: LoginRequest) {
-    assertAllowedFields(input, ['email', 'password']);
-    return httpClient.request('/api/v1/auth/login', {
-      method: 'POST',
-      body: { email: institutionalEmail(input.email), password: requirePassword(input.password) },
-      expectedStatuses: [200],
-    });
-  },
+  login: (input: LoginRequest) => passwordLogin(input),
   register(input: RegisterRequest) {
     assertAllowedFields(input, ['email', 'password', 'displayName']);
     return httpClient.request('/api/v1/auth/register', {
@@ -27,5 +29,8 @@ export const authService = {
   },
   getMe(token: string) {
     return httpClient.request('/api/v1/auth/me', { token: bearerToken(token), expectedStatuses: [200] });
+  },
+  logout(token: string) {
+    return httpClient.request('/api/v1/auth/logout', { method: 'POST', token: bearerToken(token), expectedStatuses: [204] });
   },
 };

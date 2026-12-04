@@ -1,5 +1,56 @@
 # Tasks 005 — AWS-API-INTEGRATION
 
+### Perfil y cierre de cuenta
+- [x] Implementar aislamiento v2 por cuenta, migración v1 tolerante a interrupciones y reserva serializada entre coordinadores, con pruebas locales A→B→A, diarios ambiguos, resultados tardíos y limpieza de A sin afectar B.
+- [ ] Acreditar en Android físico el cambio A→B y la recuperación v1/v2 con JWT revocado antes de publicar.
+- **Estado general:** servicio disponible con sesión HTTPS validada y reautenticación. Pendientes para publicación: aislar el diario v1 `possible` entre cuentas, preservar comprobantes `409` al ocupar su clave y acreditar el recorrido completo en un build de distribución; acceso hasta Verificar identidad en Expo Go físico confirmado por el mantenedor. Las tareas piloto que siguen son históricas.
+- [x] Implementar baja propia en el servicio normal, retirar controles del piloto y validar migración, roles y confirmación con pruebas locales.
+- [ ] Validar la versión general en Android físico antes de publicación.
+- [x] Verificar la UI final sin diagnósticos: identidad, confirmación, conflicto, seguimiento y cierre en regresiones locales.
+- [x] Verificar por LAN el manifiesto con la autorización sucesora y probar que el botón de reconciliación no depende de habilitar DELETE.
+- [ ] Confirmar en el teléfono la revisión `recuperación-v2` y registrar la reconciliación excepcional.
+- [x] Implementar el evento excepcional y sus regresiones sin reconstruir el comprobante histórico.
+- [ ] Recibir constatación actual de Backend y registrar el evento en el teléfono antes de habilitar un permiso sucesor.
+- [x] Verificar con dobles que el comprobante durable de `409` se reconcilia sin GET adicional, manteniendo el bloqueo si falta el comprobante.
+- [x] Conservar el comprobante de conflicto en SecureStore y verificar su reconciliación con un permiso nuevo en pruebas.
+- [ ] Cotejar con Backend evidencia del `409` histórico y verificar el diario en el dispositivo antes de autorizar otro envío.
+- [x] Distinguir el `409 ACTIVE_ORDER_CONFLICT` recibido en memoria de un diario restaurado; mostrar etapa, HTTP, código y hora local de recepción.
+- [x] Implementar y cubrir reconciliación archivada con permiso nuevo, rechazo de GET ambiguo y seguimiento de una operación encontrada.
+- [ ] Comprobar en el teléfono el GET contractual y la reconciliación; completar solo la confirmación manual autorizada.
+- [x] Diferenciar rechazos comprobados antes de transporte y resultados inciertos, con pruebas de reinicio y exclusión de doble envío.
+- [ ] Correlacionar la primera operación del teléfono con Backend; el diario histórico no acredita por sí mismo si se invocó el transporte.
+- [x] Distinguir progreso, error y resultado de la reconsulta; probar recuperación sin JWT con el proof original.
+- [ ] Verificar la operación real desde el Expo Go que conserva su SecureStore, sin volver a despachar DELETE.
+- [x] Contrastar el guard de PR #77 y el CD #291; vincular el despacho al token exacto del login y cubrir sesión distinta, identidad, caducidad y rechazo de revalidación con dobles.
+- [ ] Validar físicamente `reauth-v5` con la cuenta piloto autorizada.
+- [x] Confirmar que Metro no sirve el mensaje anterior y añadir marca de revisión y etapa sanitizada.
+- [ ] Cotejar marca y etapa en el teléfono al reintentar la reautenticación.
+- [x] Distinguir errores de login y reautenticación; cubrir sesión rechazada, credenciales, `auth_time` ausente e identidad distinta.
+- [ ] Confirmar en Expo Go el resultado de reautenticación de la cuenta piloto.
+- [x] Corregir detección Expo Go mediante el módulo nativo y cubrir el falso negativo y un cliente Android ordinario.
+- [ ] Verificar físicamente que la sesión autorizada muestra «Verificar identidad» por QR LAN tras la corrección.
+- [x] Mostrar comprobaciones sanitizadas del piloto bloqueado en desarrollo y probar la fábrica con manifiesto presente/ausente, cuenta y origen distintos.
+- [ ] Leer los booleanos en el teléfono afectado para aislar la condición concreta que falla en su sesión.
+- [x] Restringir la carga del permiso Expo Go al arranque local explícito y verificar el manifiesto Android servido por LAN.
+- [ ] Cotejar sesión y completar la prueba manual autorizada desde el QR LAN.
+- [x] Separar el permiso privado Expo Go de Git y verificar que no se cargue en EAS.
+- [x] Distinguir en la pantalla el piloto bloqueado de la revisión que permite avanzar a reautenticación.
+- [x] Preparar excepción temporal Expo Go para una sola cuenta, con permiso local inicialmente nulo y pruebas con dobles.
+- [ ] Obtener el ID interno exacto de la cuenta desechable, validar Expo Go Android y ejecutar manualmente una sola confirmación autorizada.
+- [x] Preparar preflight de solo lectura en loopback y secuencia E2E Buyer/Seller para Android local.
+- [ ] Obtener puerto y configuración efectiva del host de pruebas; verificar TLS y JWT en Android y obtener autorización separada para DELETE.
+- [x] Preparar validación del origen TLS del APK local y documentar requisitos de host/Auth.
+- [ ] Acreditar host local accesible, JWT firmado y confianza TLS desde Android; solicitar autorización expresa antes de ejecutar el DELETE piloto.
+- [x] Verificar snapshot estático de `main` y preparar barreras de compilación/origen para un futuro entorno aislado.
+- [x] Preparar coordinación, seguimiento, limpieza y regresiones de baja con transporte inyectado.
+- [x] Contrastar OpenAPI y fuente del SHA de CD #281; cablear el adaptador bajo aprobación explícita de piloto (actualmente nula).
+- [ ] Acreditar DTO exitoso, JWT reciente y resiliencia en staging y Android físico; autorizar el origen del piloto.
+- [x] Contrastados OpenAPI, fuente API-005/API-007 y Figma UI-026/030.
+- [x] Implementación local de edición personal y de negocio, confirmación tras relectura, regresiones y bundle Android.
+- [x] Alinear los nueve paquetes señalados por Expo; instalación al día y Expo Doctor 20/20.
+- [ ] Prueba física de edición y revisión de cierre sin solicitud.
+- [ ] Habilitar eliminación solo tras acreditar los requisitos en `docs/PERFIL_Y_CIERRE_EXPO_GO.md`.
+
 ## Información General
 - **Spec**: 005-aws-api-integration
 - **Versión**: 1.0
@@ -292,3 +343,6 @@ Continuación contractual007P0: SellerActiveDTO confirmado y roles [Buyer,Seller
 - [x] Localizado el desvío exclusivo de Beta; configuración local revisada sin exponer credenciales.
 - [x] Verificada navegación estándar y Beta en Router real en memoria, fallos e incertidumbre con mocks. Jest 894/894 en 65 suites, TypeScript limpio, lint 0 errores/21 avisos existentes, Doctor 20/20, diff check limpio y bundle Android HTTP 200 (13,309,326 bytes, Hermes/React Compiler).
 - [ ] Prueba física de OTP, Atrás y login con registro autorizado.
+### DevSecOps fase 1
+- [x] Diario durable, invalidación y logout; 902/902 pruebas en 65 suites, TypeScript y diff check limpios, ESLint 0 errores/21 avisos existentes, Doctor 20/20 y bundle Android HTTP 200 con Hermes/React Compiler.
+- [ ] Validación física Android y garantías backend pendientes.

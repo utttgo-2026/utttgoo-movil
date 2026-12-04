@@ -1,5 +1,7 @@
 # Specification007 — Vendedor y productos
 
+Edición del negocio separada del perfil personal (SDD005). Seller activo y propiedad contrastada antes y después de PATCH; solo nombre, descripción y teléfono. Cierre de cuenta no habilitado sin corroborar el procedimiento de pedidos, publicaciones y archivos asociados.
+
 ### Salidas de operaciones finalizadas
 En Delivered acreditado por respuesta y GET, el detalle retira el escáner y ofrece Ver pedidos recibidos e Ir a Mi negocio. Volver a abrir el pedido recupera el estado real. Desde la publicación confirmada, Ver mis alimentos retira el formulario de la pila. Ver SDD006.
 

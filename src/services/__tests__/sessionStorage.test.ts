@@ -43,8 +43,23 @@ describe('Persistencia segura (SecureStore simulado)', () => {
   test('fallas nativas se reportan sin revelar tokens', async () => {
     secure.setItemAsync.mockRejectedValueOnce(new Error('synthetic.jwt'));
     await expect(sessionStorage.save('synthetic.jwt')).rejects.toMatchObject({ kind: 'storage' });
+    secure.setItemAsync.mockRejectedValueOnce(new Error('native error'));
     secure.deleteItemAsync.mockRejectedValueOnce(new Error('native error'));
     await expect(sessionStorage.clear()).rejects.toMatchObject({ kind: 'storage' });
+    await expect(sessionStorage.read()).resolves.toBeNull();
+  });
+
+  test('el marcador persistido no autentica tras recrear el módulo aunque falle el borrado', async () => {
+    secure.deleteItemAsync.mockRejectedValueOnce(new Error('mock native delete'));
+    await expect(sessionStorage.clear()).resolves.toBeUndefined();
+    const [key, marker] = secure.setItemAsync.mock.calls[0];
+    secure.getItemAsync.mockResolvedValueOnce(marker);
+    const restarted = jest.isolateModulesAsync(async () => {
+      const fresh = jest.requireActual<typeof import('../sessionStorage')>('../sessionStorage');
+      await expect(fresh.sessionStorage.read()).resolves.toBeNull();
+    });
+    await restarted;
+    expect(key).toBe('uttgo.aws.jwt');
   });
 
   test('serializa save → clear para que logout sea la última escritura', async () => {
@@ -58,5 +73,18 @@ describe('Persistencia segura (SecureStore simulado)', () => {
   test('rechaza tokens vacíos sin escribir', () => {
     expect(() => sessionStorage.save('')).toThrow();
     expect(secure.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  test('limpieza tardía de A después de guardar B no reemplaza ni borra su JWT', async () => {
+    let stored: string | null = null;
+    secure.setItemAsync.mockImplementation(async (_key, value) => { stored = value; });
+    secure.getItemAsync.mockImplementation(async () => stored);
+    secure.deleteItemAsync.mockImplementation(async () => { stored = null; });
+    const digest = async (value: string) => `digest:${value}`;
+    await Promise.all([sessionStorage.save('synthetic.b'), sessionStorage.retireMatching!('digest:synthetic.a', digest)]);
+    expect(await sessionStorage.read()).toBe('synthetic.b');
+    expect(secure.deleteItemAsync).not.toHaveBeenCalled();
+    await sessionStorage.retireMatching!('digest:synthetic.b', digest);
+    expect(await sessionStorage.read()).toBeNull();
   });
 });

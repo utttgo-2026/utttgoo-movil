@@ -1,17 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import React from 'react';
-import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import React, { useState } from 'react';
+import { FlatList, Linking, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppHeader, AppText, Screen } from '@/components';
+import { AppButton, AppHeader, AppText, Screen } from '@/components';
 import { colors, spacing } from '@/theme';
 import { RequireSession } from '@/components/navigation/RequireSession';
 import { mockNotifications } from '@/data/mock';
 import type { AppNotification } from '@/types/models';
 import { usesMockCatalog } from '@/config/catalogSource';
+import { useAuth } from '@/context/AuthContext';
 
 function NotificationsContent() {
   const router = useRouter();
+  const { orderPushStatus, enableOrderPush } = useAuth();
 
   const handleNotificationPress = (notification: AppNotification) => {
     router.push('/buyer/orders');
@@ -48,6 +50,7 @@ function NotificationsContent() {
       <AppHeader title="Notificaciones" showBack={false} />
 
       <View style={styles.content}>
+        <OrderPushSettings status={orderPushStatus} enable={enableOrderPush} />
         {mockNotifications.length === 0 ? (
           <View style={styles.emptyContainer}>
             <Ionicons name="notifications-outline" size={48} color={colors.textMuted} />
@@ -74,13 +77,29 @@ function NotificationsContent() {
   );
 }
 
+function OrderPushSettings({ status, enable }: { status: ReturnType<typeof useAuth>['orderPushStatus']; enable: () => Promise<ReturnType<typeof useAuth>['orderPushStatus']> }) {
+  const [busy, setBusy] = useState(false);
+  const message = status === 'registered' ? 'Avisos de pedidos activados en este dispositivo.' :
+    status === 'permission-denied' ? 'Activa las notificaciones para esta app desde los ajustes de Android.' :
+    status === 'unsupported' ? 'Los avisos push requieren una versión Android instalada. Expo Go no admite FCM remoto.' :
+    status === 'error' ? 'No se pudo registrar este dispositivo. Comprueba la conexión e inténtalo de nuevo.' :
+    'Activa los avisos para recibir actualizaciones de tus pedidos.';
+  return <View style={{ paddingHorizontal: 20, gap: spacing.sm }}>
+    <AppText variant="body">{message}</AppText>
+    {status === 'permission-required' || status === 'error' ? <AppButton label="Activar avisos de pedidos" loading={busy} disabled={busy} onPress={() => {
+      setBusy(true); void enable().finally(() => setBusy(false));
+    }} /> : status === 'permission-denied' ? <AppButton label="Abrir ajustes de notificaciones" variant="outline" onPress={() => { void Linking.openSettings(); }} /> : null}
+  </View>;
+}
+
 export default function NotificationsScreen() {
+  const auth = useAuth();
   return <RequireSession title="Avisos" inTabs>{usesMockCatalog() ? <NotificationsContent /> :
     <Screen padded={false} edges={['top']}>
       <AppHeader title="Notificaciones" showBack={false} />
       <View style={{ padding: spacing.xl, gap: spacing.md }}>
-        <AppText variant="subtitle">Avisos remotos pendientes de integración</AppText>
-        <AppText>El backend todavía no publica el contrato de notificaciones. Aquí no se muestran avisos de demostración como si fueran eventos de tu cuenta.</AppText>
+        <OrderPushSettings status={auth.orderPushStatus} enable={auth.enableOrderPush} />
+        <AppText variant="caption">Los avisos de pedidos se reciben en este dispositivo. Al tocar uno, se consultará el pedido con tu sesión actual.</AppText>
       </View>
     </Screen>}</RequireSession>;
 }

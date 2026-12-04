@@ -11,11 +11,11 @@ import { productUserMessage } from '@/utils/productPresentation';
 
 export function SellerEntry({ activationRoute = false, authorizedChildren }: { activationRoute?: boolean; authorizedChildren?: React.ReactNode }) {
   const router = useRouter();
-  const { consultSeller, user, role } = useAuth();
+  const { consultSeller, user, role, businessRevision } = useAuth();
   const [resultState, setResultState] = useState<{ key: string; result: SellerOperationResult }>();
   const [busy, setBusy] = useState(true);
   const [revision, setRevision] = useState(0);
-  const queryKey = JSON.stringify([user?.id, revision]);
+  const queryKey = JSON.stringify([user?.id, revision, businessRevision]);
   const result = resultState?.key === queryKey ? resultState.result : undefined;
   const focused = useRef(false);
   useFocusEffect(useCallback(() => {
@@ -46,7 +46,7 @@ export function SellerEntry({ activationRoute = false, authorizedChildren }: { a
           <AppInput label="Nombre del negocio" value={active.seller.storeName} editable={false} />
           <AppInput label="Descripción" value={active.seller.description} editable={false} multiline />
           <AppInput label="Teléfono de contacto" value={active.seller.phone} editable={false} />
-          <AppButton label="Guardar cambios" disabled />
+          <AppButton label="Editar mi negocio" disabled={!authorized || busy} onPress={() => router.push('/seller/edit-profile')} />
         </Surface>
         {!authorized ? <AppButton label="Volver a iniciar sesión" variant="outline" onPress={() => router.push('/login')} /> : null}
         <AppButton label="Mis productos" disabled={busy || !authorized} onPress={() => router.push('/seller/products')} />

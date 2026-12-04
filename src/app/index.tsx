@@ -3,19 +3,20 @@ import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppText, BrandLogo, Screen } from '@/components';
-import { ROUTES } from '@/navigation/routes';
+import { useAuth } from '@/context/AuthContext';
+import { authDiagnostic } from '@/services/authDiagnostics';
 import { colors, radii, spacing } from '@/theme';
 
 export default function SplashScreen() {
   const router = useRouter();
+  const { status } = useAuth();
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      router.replace(ROUTES.demo.first);
-    }, 2500);
-
-    return () => clearTimeout(timer);
-  }, [router]);
+    if (status === 'restoring') return;
+    const route = status === 'authenticated' ? '/buyer' : '/login';
+    authDiagnostic('NAVIGATION_DECISION', { status, route });
+    router.replace(route);
+  }, [router, status]);
 
   return (
     <Screen backgroundColor={colors.background} padded={false} scroll={false}>

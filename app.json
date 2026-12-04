@@ -13,6 +13,7 @@
     },
     "android": {
       "package": "mx.edu.utt.uttgo",
+      "permissions": ["android.permission.POST_NOTIFICATIONS"],
       "adaptiveIcon": {
         "backgroundColor": "#D2030F",
         "foregroundImage": "./assets/images/uttgo-adaptive-foreground.png",
@@ -35,11 +36,13 @@
         }
       ],
       "expo-font",
+      "expo-image",
+      ["expo-notifications", { "defaultChannel": "orders", "enableBackgroundRemoteNotifications": false }],
       "expo-secure-store",
       "expo-status-bar",
       "expo-web-browser",
-      ["expo-camera", { "cameraPermission": "Permite usar la cámara para escanear el código de entrega.", "recordAudioAndroid": false }],
-      "expo-notifications"
+      "expo-dev-client",
+      ["expo-camera", { "cameraPermission": "Permite usar la cámara para escanear el código de entrega.", "recordAudioAndroid": false }]
     ],
     "experiments": {
       "typedRoutes": true,

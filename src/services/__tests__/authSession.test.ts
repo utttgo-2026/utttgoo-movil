@@ -4,6 +4,7 @@ import type { User } from '@/types/models';
 import { ApiError } from '../api/errors';
 import { sessionContract, type SessionContract } from '../api/sessionContract';
 import { AuthSession } from '../authSession';
+import { orderJournalFixture } from '../__fixtures__/orderJournal';
 import { PendingRegistrationStore, pendingRegistration } from '../pendingRegistration';
 import { createEmailConfirmation } from '../emailConfirmation';
 
@@ -29,6 +30,7 @@ const contract: SessionContract = {
 
 function fixture() {
   const deps = {
+    journal: orderJournalFixture(),
     storage: { read: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined), clear: jest.fn().mockResolvedValue(undefined) },
     auth: {
       login: jest.fn().mockResolvedValue(response('synthetic-login')),
@@ -102,6 +104,37 @@ describe('Coordinador de sesión única', () => {
     expect(deps.users.getMe).toHaveBeenCalledTimes(1);
   });
 
+  test('fallo al leer SecureStore libera la restauración sin validar backend', async () => {
+    const { deps, session } = fixture();
+    deps.storage.read.mockRejectedValueOnce(new ApiError('storage', 'Fixture storage failure'));
+    await expect(session.restore()).rejects.toMatchObject({ kind: 'storage' });
+    expect(deps.auth.getMe).not.toHaveBeenCalled();
+    expect(deps.users.getMe).not.toHaveBeenCalled();
+  });
+
+  test('fallo de perfil libera la restauración y conserva el token persistido', async () => {
+    const { deps, session } = fixture();
+    deps.storage.read.mockResolvedValue('synthetic.jwt');
+    deps.users.getMe.mockRejectedValueOnce(new ApiError('timeout', 'Fixture profile timeout'));
+    await expect(session.restore()).rejects.toMatchObject({ kind: 'timeout' });
+    expect(deps.storage.clear).not.toHaveBeenCalled();
+  });
+
+  test('restauraciones duplicadas invalidan la anterior y solo la última puede hidratar sesión', async () => {
+    const { deps, session } = fixture();
+    deps.storage.read.mockResolvedValue('synthetic.jwt');
+    let finishFirst!: (value: ApiResponse) => void;
+    deps.auth.getMe.mockImplementationOnce(() => new Promise<ApiResponse>((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValueOnce(response('synthetic-identity'));
+    const first = session.restore();
+    await Promise.resolve();
+    const second = session.restore();
+    finishFirst(response('synthetic-identity'));
+    await expect(first).rejects.toMatchObject({ kind: 'cancelled' });
+    await expect(second).resolves.toEqual(user);
+    expect(deps.users.getMe).toHaveBeenCalledTimes(1);
+  });
+
   test.each(['network', 'timeout'] as const)('%s no borra el token persistido', async (kind) => {
     const { deps, session } = fixture();
     deps.storage.read.mockResolvedValue('synthetic.jwt');
@@ -166,6 +199,24 @@ describe('Coordinador de sesión única', () => {
     await expect(session.refreshProfile()).rejects.toMatchObject({ kind: 'unauthenticated' });
   });
 
+  test('logout desvincula el dispositivo antes de revocar JWT y reporta desvinculación offline pendiente', async () => {
+    const { deps } = fixture();
+    const events: string[] = [];
+    const push = {
+      markSignedOut: jest.fn(async () => { events.push('mark-pending'); }),
+      unregister: jest.fn(async () => { events.push('unlink-device'); return false; }),
+      forgetCurrent: jest.fn(async () => { events.push('forget-device'); }),
+    } as unknown as NonNullable<ConstructorParameters<typeof AuthSession>[0]['push']>;
+    const auth = { ...deps.auth, logout: jest.fn(async () => { events.push('revoke-jwt'); return response(null); }) };
+    const session = new AuthSession({ ...deps, auth, push });
+    await session.login(user.email, 'synthetic-password');
+    events.length = 0;
+    await expect(session.logout()).resolves.toEqual({ revocationPending: true });
+    expect(events).toEqual(['mark-pending', 'unlink-device', 'revoke-jwt']);
+    expect(push.forgetCurrent).not.toHaveBeenCalled();
+    expect(deps.storage.clear).toHaveBeenCalledTimes(1);
+  });
+
   test('logout durante restauración impide que la respuesta tardía reabra sesión', async () => {
     const { deps, session } = fixture();
     let finish: (response: ApiResponse) => void = () => { throw new Error('Not started'); };
@@ -217,20 +268,20 @@ describe('Coordinador de sesión única', () => {
     await expect(session.refreshProfile()).rejects.toMatchObject({ kind: 'unauthenticated' });
   });
 
-  test('respuesta401 de perfil obsoleto no borra la sesión ya validada por una solicitud posterior', async () => {
+  test('401 de una lectura anterior invalida si sigue siendo la misma credencial', async () => {
     const { deps, session } = fixture();
     await session.login(user.email, 'synthetic-password');
     let failOld!: (error: Error) => void;
     deps.users.getMe.mockImplementationOnce(() => new Promise<ApiResponse>((_resolve, reject) => { failOld = reject; }));
     const old = session.refreshProfile();
-    const oldResult = expect(old).rejects.toMatchObject({ kind: 'cancelled' });
+    const oldResult = expect(old).rejects.toMatchObject({ status: 401 });
     await Promise.resolve();
     expect(deps.users.getMe).toHaveBeenCalledTimes(2);
     expect(await session.refreshProfile()).toEqual(user);
     failOld(new ApiError('http', 'Synthetic late401', 401));
     await oldResult;
-    expect(deps.storage.clear).not.toHaveBeenCalled();
-    expect(await session.refreshProfile()).toEqual(user);
+    expect(deps.storage.clear).toHaveBeenCalledTimes(1);
+    await expect(session.refreshProfile()).rejects.toMatchObject({ kind: 'unauthenticated' });
   });
 
   test('perfil pendiente después de logout y otro login no reemplaza identidad ni borra JWT nuevo', async () => {

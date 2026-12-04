@@ -37,7 +37,7 @@ export interface LoginRequest {
 }
 
 /** Exact combinations confirmed by backend; no Admin, reversed or extra roles inferred. */
-export type AwsRoles = ['Buyer'] | ['Buyer', 'Seller'];
+export type AwsRoles = ['Buyer'] | ['Seller'] | ['Buyer', 'Seller'] | ['Seller', 'Buyer'];
 
 export interface AuthMeResponse {
   id: string;

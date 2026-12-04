@@ -4,14 +4,16 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 
 import { ApiError, errorMessage } from '@/services/api/errors';
 import { createAuthSession, type SellerSessionResult, type SellerSubmissionState } from '@/services/authSession';
-import type { SellerActivationRequest, UserPatch, CreateProductRequest, ProductResponse, ProductPatch, ApiPage, ProductAvailabilityRequest } from '@/types/api';
+import type { SellerActivationRequest, SellerActiveResponse, SellerPatch, UserPatch, CreateProductRequest, ProductResponse, ProductPatch, ApiPage, ProductAvailabilityRequest } from '@/types/api';
 import type { DeliveryCredential, OrderPr27, OrderStatus, OrderSummaryPr27, SellerOrderTarget } from '@/services/api/orderContractsPr27';
 import { orderNotes } from '@/services/api/orderService';
 import type { User, UserRole } from '@/types/models';
 import type { LocalProductPhoto } from '@/services/productPhoto';
 import type { Pr33MediaStatus } from '@/services/api/mediaPr33Simulation';
+import type { DeletionView } from '@/services/accountDeletion';
+import type { PushStatus } from '@/services/push/devicePushRegistration';
 
-type AuthResult = { success: boolean; error?: string };
+type AuthResult = { success: boolean; error?: string; warning?: string };
 type SessionStatus = 'restoring' | 'anonymous' | 'authenticated' | 'blocked';
 export type SellerOperationResult = ({ success: true; received: boolean; uncertain: boolean } & SellerSessionResult) |
   { success: false; error: string; status?: number; received?: boolean; uncertain?: boolean };
@@ -23,12 +25,30 @@ interface AuthContextValue {
   role: UserRole | null;
   status: SessionStatus;
   sessionError?: string;
+  logoutRetryRequired: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<AuthResult>;
   register: (fullName: string, email: string, password: string) => Promise<AuthResult>;
   restoreSession: () => Promise<void>;
   refreshProfile: () => Promise<AuthResult>;
   updateProfile: (patch: UserPatch) => Promise<AuthResult>;
+  editOwnProfile: (account: string, patch?: UserPatch) => Promise<CommerceResult<User>>;
+  editOwnBusiness: (account: string, patch?: SellerPatch, seller?: string) => Promise<CommerceResult<SellerActiveResponse>>;
+  businessRevision: number;
+  deletionView: DeletionView;
+  deletionRestricted: boolean;
+  deletionEnabled: boolean;
+  deletionTrackingAvailable: boolean;
+  leaveDeletionTracking: () => void;
+  orderPushStatus: PushStatus;
+  enableOrderPush: () => Promise<PushStatus>;
+  syncOrderPushToken: (token?: string) => Promise<PushStatus>;
+  validatePushOrder: (orderId: string, audience: 'buyer' | 'seller') => Promise<boolean>;
+  reauthenticateDeletion: (account: string, email: string, password: string) => Promise<'verified'>;
+  cancelDeletionReauth: () => void;
+  submitDeletion: (account: string) => Promise<void>;
+  refreshDeletion: () => Promise<void>;
+  dismissDeletionReceipt: () => void;
   logout: () => Promise<AuthResult>;
   requestSellerActivation: (input: SellerActivationRequest) => Promise<SellerOperationResult>;
   consultSeller: () => Promise<SellerOperationResult>;
@@ -80,14 +100,19 @@ function readSellerSubmissionState(session: unknown): SellerSubmissionState {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session] = useState(createAuthSession);
+  const [deletionView, setDeletionView] = useState<DeletionView>({ kind: 'idle' });
+  const deletionRestricted = !['idle', 'conflict', 'Completed'].includes(deletionView.kind);
   const [user, setUser] = useState<User | null>(null);
   const [status, setStatus] = useState<SessionStatus>('restoring');
   const [sessionError, setSessionError] = useState<string>();
+  const [logoutRetryRequired, setLogoutRetryRequired] = useState(false);
+  const [orderPushStatus, setOrderPushStatus] = useState<PushStatus>('unsupported');
   const revision = useRef(0);
   const [sessionProducts, setSessionProducts] = useState<ProductResponse[]>([]);
   const [orderPreparation, setOrderPreparation] = useState<OrderPreparation | null>(null);
   const [lastOrder, setLastOrder] = useState<OrderPr27 | null>(null);
   const [orderRevision, setOrderRevision] = useState(0);
+  const [businessRevision, setBusinessRevision] = useState(0);
   const preparationRef = useRef<OrderPreparation | null>(null);
   const preparationSequence = useRef(0);
   const orderSubmitting = useRef(false);
@@ -116,6 +141,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const revisionCounter = revision;
     const current = ++revisionCounter.current;
+    const unsubscribe = session.subscribeInvalidation?.(() => {
+      ++revisionCounter.current;
+      resetCommerce(); setUser(null); setStatus('blocked');
+      setSessionError('Tu sesión dejó de ser válida. Inicia sesión nuevamente.');
+    });
+    const unsubscribeDeletion = session.deletion?.subscribe((view) => {
+      setDeletionView(view);
+      if (view.kind === 'Completed') {
+        ++revisionCounter.current; resetCommerce(); setUser(null); setStatus('anonymous'); setSessionError(undefined);
+      }
+    });
     let mounted = true;
     let cancelPending: (() => void) | undefined;
     const initialize = async () => {
@@ -136,12 +172,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return () => {
       mounted = false; ++revisionCounter.current;
+      unsubscribe?.();
+      unsubscribeDeletion?.();
       // No session work started if initialization rejected its mandatory lifecycle contract.
       if (cancelPending !== undefined) cancelPending();
     };
-  }, [session]);
+  }, [session, resetCommerce]);
+
+  const syncOrderPushToken = useCallback(async (nativeToken?: string): Promise<PushStatus> => {
+    if (status !== 'authenticated' || !user) return 'unsupported';
+    const result = await session.syncOrderPush(false, nativeToken);
+    setOrderPushStatus(result);
+    return result;
+  }, [session, status, user]);
+  const enableOrderPush = useCallback(async (): Promise<PushStatus> => {
+    if (status !== 'authenticated' || !user) return 'unsupported';
+    const result = await session.syncOrderPush(true);
+    setOrderPushStatus(result);
+    return result;
+  }, [session, status, user]);
+  useEffect(() => {
+    if (status !== 'authenticated' || !user || typeof session.syncOrderPush !== 'function') return;
+    let active = true;
+    void session.syncOrderPush(false).then((result) => { if (active) setOrderPushStatus(result); });
+    return () => { active = false; };
+  }, [session, status, user]);
 
   const login = useCallback(async (email: string, password: string): Promise<AuthResult> => {
+    if (session.deletion?.busy) return { success: false, error: 'Espera a que termine la operación de cierre.' };
     const current = ++revision.current;
     resetCommerce();
     setUser(null);
@@ -151,6 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const loggedIn = await session.login(email, password);
       if (current !== revision.current) return { success: false };
       setUser(loggedIn);
+      setLogoutRetryRequired(false);
       setStatus('authenticated');
       return { success: true };
     } catch (error) {
@@ -194,23 +253,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [session, resetCommerce]);
 
   const logout = useCallback(async (): Promise<AuthResult> => {
+    if (session.deletion?.restricted || session.deletion?.busy) return { success: false, error: 'Primero revisa el cierre de cuenta.' };
     const current = ++revision.current;
     resetCommerce();
     setUser(null);
     setStatus('anonymous');
     setSessionError(undefined);
     try {
-      await session.logout();
+      const result = await session.logout();
       if (current !== revision.current) return { success: false, error: 'La operación de sesión fue cancelada.' };
+      setLogoutRetryRequired(false);
+      if (result?.revocationPending) return { success: true, warning: 'Cerraste la sesión en este teléfono. La desvinculación de notificaciones o el cierre en el servidor siguen pendientes.' };
       return { success: true };
     } catch (error) {
       if (current === revision.current) {
         setStatus('blocked');
         setSessionError(errorMessage(error));
+        setLogoutRetryRequired(true);
       }
       return { success: false, error: errorMessage(error) };
     }
   }, [session, resetCommerce]);
+
 
   const refreshProfile = useCallback(() => loadProfile(), [loadProfile]);
   const runSeller = useCallback(async (input?: SellerActivationRequest): Promise<SellerOperationResult> => {
@@ -268,6 +332,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { success: false, error: errorMessage(error), ...(reason ? { reason } : {}) };
     }
   }, [status, resetCommerce]);
+  const editOwnProfile = useCallback(async (account: string, patch?: UserPatch) => {
+    const current = revision.current;
+    const result = await runCommerce(() => session.editOwnProfile(account, patch));
+    if (current !== revision.current) return { success: false as const, error: 'La sesión cambió. Abre nuevamente tu perfil.' };
+    if (result.success && patch) setUser(result.data);
+    return result;
+  }, [runCommerce, session]);
+  const updateProfile = useCallback((patch: UserPatch): Promise<AuthResult> => user ? editOwnProfile(user.id, patch) : Promise.resolve({ success: false, error: 'Inicia sesión para editar tu perfil.' }), [editOwnProfile, user]);
+  const editOwnBusiness = useCallback(async (account: string, patch?: SellerPatch, seller?: string) => {
+    const current = revision.current;
+    const result = await runCommerce(() => session.editOwnBusiness(account, patch, seller));
+    if (current !== revision.current) return { success: false as const, error: 'La sesión cambió. Abre nuevamente tu negocio.' };
+    if (result.success && patch) setBusinessRevision((revision) => revision + 1);
+    return result;
+  }, [runCommerce, session]);
   const rememberProduct = useCallback((product: ProductResponse) => {
     setSessionProducts((items) => [product, ...items.filter((item) => item.id !== product.id)]);
   }, []);
@@ -345,13 +424,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const changeSellerOrder = useCallback((id: string, target: SellerOrderTarget) => runOrderMutation(() => session.changeSellerOrder(id, target)), [session, runOrderMutation]);
   const issueDeliveryToken = useCallback((id: string) => runCommerce(() => session.issueDeliveryToken(id)), [session, runCommerce]);
   const confirmOrderDelivery = useCallback((id: string, token: string) => runOrderMutation(() => session.confirmOrderDelivery(id, token)), [session, runOrderMutation]);
+  const validatePushOrder = useCallback((orderId: string, audience: 'buyer' | 'seller') => session.validatePushOrder(orderId, audience), [session]);
+  const reauthenticateDeletion = useCallback((account: string, email: string, password: string) => session.reauthenticateDeletion(account, email, password), [session]);
+  const cancelDeletionReauth = useCallback(() => session.cancelDeletionReauth(), [session]);
+  const submitDeletion = useCallback((account: string) => session.submitDeletion(account), [session]);
+  const refreshDeletion = useCallback(() => session.refreshDeletion(), [session]);
+  const dismissDeletionReceipt = useCallback(() => session.deletion?.dismissReceipt(), [session]);
+  const leaveDeletionTracking = useCallback(() => {
+    if (session.deletion?.busy) return;
+    ++revision.current;
+    session.cancelPendingOperations();
+    resetCommerce(); setUser(null); setStatus('anonymous'); setSessionError(undefined);
+    session.deletion?.leaveTracking();
+  }, [session, resetCommerce]);
+  const deletionEnabled = status === 'authenticated' && !deletionRestricted && !!user && session.deletion?.canStart(user.id) === true;
+  const visibleDeletionView = deletionView.kind === 'conflict' && deletionView.account && deletionView.account !== user?.id
+    ? undefined : deletionView;
   const value = useMemo<AuthContextValue>(() => ({
-    user, role: user?.role ?? null, status, sessionError,
-    isAuthenticated: status === 'authenticated' && user !== null,
-    login, register, restoreSession, refreshProfile, updateProfile: loadProfile, logout, requestSellerActivation, consultSeller,
+    user, role: user?.role ?? null, status, sessionError, logoutRetryRequired,
+    isAuthenticated: status === 'authenticated' && user !== null && !deletionRestricted,
+    deletionView: visibleDeletionView ?? { kind: 'idle' }, deletionRestricted, deletionEnabled,
+    deletionTrackingAvailable: session.deletion?.enabled === true, leaveDeletionTracking,
+    orderPushStatus, enableOrderPush, syncOrderPushToken, validatePushOrder,
+    reauthenticateDeletion, cancelDeletionReauth, submitDeletion, refreshDeletion, dismissDeletionReceipt,
+    login, register, restoreSession, refreshProfile, updateProfile, editOwnProfile, editOwnBusiness, businessRevision, logout, requestSellerActivation, consultSeller,
     sessionProducts, createProduct, consultProduct, visibleSellerProducts, productPhotoOperation, updateProductStatus, orderPreparation, lastOrder, prepareOrder, updateOrderNotes, submitOrder, listBuyerOrders, buyerOrder,
     orderRevision, listSellerOrders, sellerOrder, cancelBuyerOrder, changeSellerOrder, issueDeliveryToken, confirmOrderDelivery,
-  }), [user, status, sessionError, login, register, restoreSession, refreshProfile, loadProfile, logout, requestSellerActivation, consultSeller,
+  }), [user, status, sessionError, logoutRetryRequired, visibleDeletionView, deletionRestricted, deletionEnabled, orderPushStatus, enableOrderPush, syncOrderPushToken, validatePushOrder, session, reauthenticateDeletion, cancelDeletionReauth, submitDeletion, refreshDeletion, leaveDeletionTracking, dismissDeletionReceipt, login, register, restoreSession, refreshProfile, updateProfile, editOwnProfile, editOwnBusiness, businessRevision, logout, requestSellerActivation, consultSeller,
     sessionProducts, createProduct, consultProduct, visibleSellerProducts, productPhotoOperation, updateProductStatus, orderPreparation, lastOrder, prepareOrder, updateOrderNotes, submitOrder, listBuyerOrders, buyerOrder,
     orderRevision, listSellerOrders, sellerOrder, cancelBuyerOrder, changeSellerOrder, issueDeliveryToken, confirmOrderDelivery]);
 

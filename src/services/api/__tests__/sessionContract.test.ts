@@ -84,7 +84,7 @@ describe('DTOs definitivos de identidad y perfil AWS', () => {
     ['avatar omitido', { ...profile, avatarUrl: undefined }], ['avatar objeto', { ...profile, avatarUrl: {} }],
     ['nombre omitido', { ...profile, displayName: undefined }], ['email null', { ...profile, email: null }],
     ['id vacío', { ...profile, id: '' }], ['roles no string válidos', { ...profile, roles: [1] }],
-    ['rol no acordado', { ...profile, roles: ['Seller'] }],
+    ['roles duplicados', { ...profile, roles: ['Seller', 'Seller'] }],
   ])('users/me rechaza %s', (_name, response) => {
     expect(() => decodeUserProfileResponse(response)).toThrow(expect.objectContaining({ kind: 'invalid_response' }));
   });

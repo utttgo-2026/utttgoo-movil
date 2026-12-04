@@ -2,6 +2,11 @@
 
 **Registro y correo (005):** Bienvenida o Login → Crear cuenta. El acuse de registro sustituye Crear cuenta por Verificar correo en estándar y Beta. Si sales antes de verificar, Login ofrece retomar el registro reciente al escribir el correo coincidente. Tras «¡Correo verificado!», «Iniciar sesión» cierra el OTP y entrega el correo a Login con contraseña vacía; solo el éxito de Login lleva a Inicio.
 
+## Perfil y configuración (005/007, validación física pendiente)
+
+- Perfil de Buyer o Seller → `/buyer/edit-profile` (UI-026); Mi negocio de Seller activo → `/seller/edit-profile` (UI-030).
+- Perfil → `/buyer/account-settings` → `/buyer/delete-account`: revisión local; la acción final no está disponible. Atrás vuelve al origen; el detalle del contrato está en `docs/PERFIL_Y_CIERRE_EXPO_GO.md`.
+
 ## Cierre de compra y entrega (006, validación física pendiente)
 
 - Compra en curso: Producto → Datos del pedido → Confirmar. Modificar vuelve a Datos sin apilar otra copia. Tras POST validado la pila comprador vuelve a las tabs en Mis pedidos y abre el comprobante encima. Atrás desde ahí vuelve a Mis pedidos; «Ver mi pedido» sustituye el comprobante por seguimiento. «Mis pedidos» e «Ir al inicio» cierran las pantallas del pedido. Resultado incierto permanece en confirmación y ofrece revisión sin reenvío.

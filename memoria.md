@@ -1,6 +1,73 @@
 # Memoria — UTTT-Go Móvil
 
-## Decisión CI/CD vigente
+## Validación final — device tokens (2026-11-26)
+
+- La continuación parte de `origin/main` en `d40b8af`, sobre `feature/final-mobile-validation`; no se modifica `main`.
+- El contrato desplegado de notificaciones acepta `token`, `installationId`, `platform` y `appVersion`; devuelve `deviceTokenId` con `200/201`. La baja usa `DELETE /api/v1/notifications/device-tokens/{deviceTokenId}` y `204`.
+- El cliente registra el token solo cuando AuthContext está autenticado, mantiene listeners aunque falle la API, evita duplicados durante el ciclo, desregistra de forma best-effort al cerrar sesión y no persiste ni imprime el token.
+- Baseline: 72 suites/923 tests; final: 73 suites/930 tests; TypeScript 0, lint 0 errores/22 avisos, Doctor 20/20 y `expo install --check` al día. La prueba de dispositivo y push remoto no se consideran realizadas.
+
+## Historial de baja de cuenta y recuperación
+El diario v2 de eliminación usa clave SHA-256 por origen/cuenta y copia v1 sin destruirlo. La cuenta B ya no hereda un `possible` de A; un v1 corrupto impide un DELETE nuevo pero no iniciar sesión con B. Al cerrar A se verifica el marcador migrado y se conserva el original; los comprobantes de conflicto se archivan antes de sustituirlos. Ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+La baja propia forma parte de la fábrica normal de AuthSession con el origen HTTPS configurado. El manifiesto no lee el permiso local ni lo distribuye. El diario activo v1 se conserva para recuperar operaciones pendientes; archivos de auditoría y marcadores de permisos históricos no se consultan ni se borran en masa. Un conflicto definitivo admite un intento manual nuevo con reautenticación. Un diario `possible` de A todavía bloquea a B en la misma instalación: resolver antes de distribución. Las instrucciones históricas de activación del piloto dejaron de aplicar.
+
+Tras el piloto exitoso reportado por el usuario, la presentación de eliminación se separó de la operación interna. Los mensajes de usuario no muestran etapas, tiempos ni códigos del backend. El flujo sigue condicionado a `deletionEnabled` y no existe activación general para compradores o vendedores.
+
+La captura del teléfono mostró un permiso en `follow-up`; Metro servido por LAN devolvió `single-dispatch` con la confirmación nueva. La revisión `recuperación-v2` permite comprobar en pantalla modo, ventana UTC y elegibilidad sin exponer identificadores.
+
+El intento histórico sin comprobante queda en `follow-up`. La vía excepcional requiere una referencia/fecha actual de Backend con perfil activo, ausencia de operaciones y pedidos activos y autorización expresa. El evento se registra en SecureStore del teléfono, no como un `409` histórico.
+
+El cierre local de un `409` comprobado no requiere volver a consultar la operación. Sin acceso al comprobante persistido del Expo Go del piloto, no se archivó el intento histórico ni se emitió un permiso sucesor.
+
+El piloto actual queda en `follow-up`: el `409` reportado se recibió con una versión que retiraba su diario activo y no se pudo acreditar un comprobante durable en el teléfono. Los próximos `409` conservan el registro original en SecureStore.
+
+El aviso de pedidos activos se origina en la respuesta del DELETE, no en SecureStore. Su hora de recepción se mantiene solo en memoria; la UI permite revisar los pedidos Buyer y Seller sin inferir que el conflicto sigue vigente.
+
+El piloto de recuperación exige autorización local distinta vinculada al permiso anterior, 404 contractual repetido y diario original archivado. La causa histórica de que no llegara DELETE a EC2 no es recuperable del código de error anterior; se comprobó por separado el defecto de cancelación del formulario al pasar a seguimiento.
+
+`possible` se escribía antes de llamar al transporte y no acredita envío a EC2. No se puede reconstruir la causa exacta del intento viejo a partir del mensaje incierto; mantener `follow-up` sin renovar ni limpiar SecureStore. Los rechazos locales instrumentados desde esta revisión sobreviven al reinicio si se verifica su escritura.
+
+Tras el único intento manual reportado, el piloto local quedó en `follow-up`. La reconsulta usa el registro seguro del teléfono y expone solo diagnóstico sanitizado; la operación real no se verificó desde el host.
+
+PR #77/CD #291 sustituye el modo de solo verificación anterior: `iat` queda vinculado a la respuesta del login explícito; el guard de Redis distingue por hash del JWT exacto. La prueba física sigue pendiente.
+
+PR #76 usa `auth_time ?? iat` sin comprobar el origen del grant en el guard de frescura. El fallback móvil verifica identidad pero no arma DELETE; se mantiene la verificación de sesión y el permiso de un solo envío.
+
+Metro 8081 sirvió `reauth-v3` sin el mensaje antiguo. La marca en Expo Go distingue el código servido del código ejecutado por el teléfono; compartir solo etapa y código del próximo fallo.
+
+Login y baja usan el mismo endpoint AWS; OTP solo confirma correo. La pantalla ya no atribuye a credenciales los fallos de sesión, servicio o `auth_time`. Falta evidencia del resultado real en Expo Go.
+
+El teléfono reportó `ANDROID_EXPO_GO: false` con el permiso y la cuenta correctos. El gate ahora usa el detector del módulo nativo Expo Go del SDK 58; no se infiere el valor exacto devuelto por `expo-constants` en el dispositivo.
+
+El diagnóstico de eliminación en desarrollo muestra solo booleanos. Metro 8081 sirvió el permiso correcto y la API HTTPS aprobada en el bundle; no atribuir a QR ni a un cambio de DTO el fallo del teléfono sin ver sus comprobaciones.
+
+El QR LAN autorizado usa `--go --offline`: Expo fuerza LAN en ese modo. La Wi-Fi debe ser privada y el QR no se comparte; Metro sirve metadatos del permiso, sin contraseñas, JWT ni prueba de eliminación. Manifiesto Android verificado desde host, no desde teléfono.
+
+El permiso Expo Go usa `account-deletion-expo-go.local.json` (ignorado por Git) y `UTTTGO_LOCAL_DELETION_PILOT=1` para Metro local. Sin archivo, se conserva el bloqueo; la reautenticación compara el ID verificado de la sesión antes de permitir envío.
+
+La pantalla de baja distingue el piloto bloqueado de la revisión que permite reautenticar. La aprobación Expo Go sigue nula: no hay despacho hasta cotejar el ID de la cuenta desechable en `/auth/me`. Regresión local: 955 pruebas y Expo Doctor 20/20; prueba física de baja pendiente.
+
+La excepción temporal del servidor compartido para una cuenta desechable fue parte del piloto histórico. El flujo actual está en `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+El preflight de baja local acepta exclusivamente loopback y no envía credenciales ni mutaciones. La prueba física sigue pendiente de identificar el listener dedicado y acreditar TLS, JWT y separación efectiva de dependencias.
+
+El piloto local con host interno fue una propuesta histórica. La configuración actual está en `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+La EC2 compartida no es staging de bajas. Un APK piloto requiere aprobación en `account-deletion-pilot.json`; si falta o el origen API no coincide, no se usa el servicio compartido. El snapshot backend de `main` ya declara `mediaPurgeStatus` como objeto. Ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+La política de piloto de baja requiere coincidencia exacta del origen HTTPS aprobado en código y compilación interna dedicada de Android; no acepta producción ni Expo Go. El OpenAPI de producción publica `mediaPurgeStatus` como objeto y el controlador reportado serializa `mediaPurge`; ambas formas se validan sin considerar definitiva una purga que no esté `Completed`.
+
+La baja de cuenta reserva y verifica en SecureStore antes de poder depender del transporte. La marca de despacho posible restringe la restauración; la de limpieza no conserva la prueba y permite reintentar solo operaciones locales. El transportador de baja no está conectado en la fábrica de la app. Ver `docs/ELIMINACION_CUENTA_BUILD.md`.
+
+## Perfil y cierre (005/007)
+
+La edición reutiliza AuthSession/AuthContext; el PATCH personal confirmado actualiza el contexto y el de negocio reconsulta el panel. Un 409 o resultado incierto requiere releer y no genera reenvío automático. La aprobación de DEC-003 para baja local no implica eliminación integral ni un estado consultable: se conserva el bloqueo del móvil. Ver `docs/PERFIL_Y_CIERRE_EXPO_GO.md`.
+
+## DevSecOps fase 1 — sesiones y pedidos
+
+Diario SecureStore por cuenta antes de POST; reserva de compra no se limpia por GET de bandeja ni por logout. Transición requiere evidencia posterior con estado objetivo y versión superior; comparación por UUID evita que un resultado antiguo borre otra intención. 401 vigente invalida generación y avisa a Context; logout intenta revocación y sustituye el JWT por marcador antes de eliminarlo. Si falla red se confirma solo cierre local; si fallan las dos operaciones nativas y la revocación no se confirma, queda riesgo tras muerte del proceso. Reconciliación de compra por clave y retención backend no acreditadas. Ver `docs/DEVSECOPS_FASE_1.md`. 902/902; prueba física pendiente.
+
 ## OTP obligatorio tras registro
 
 Bienvenida y Login comparten Register; el flujo anterior ya sustituía la pantalla por OTP en estándar, pero Beta enviaba a Login. La configuración local actual solicita Beta=false; el bundle previamente abierto en el dispositivo no está acreditado. Ambos modos ejecutan ahora `replace('/verify-email')` tras acuse válido, manteniendo el gate de Beta, diagnósticos y autorización AWS. Se eliminó el hint de login pendiente del desvío; solo se prepara el correo al continuar tras OTP confirmado. Router en memoria comprueba salida/recuperación y Back sin pantallas completadas, contraseña vacía y ausencia de login automático. Jest 894/894, tsc limpio, lint 0/21, Doctor 20/20 y Android bundle 200. Pendiente Expo Go físico con alta autorizada.

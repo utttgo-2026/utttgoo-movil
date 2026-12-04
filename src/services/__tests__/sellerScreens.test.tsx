@@ -59,7 +59,7 @@ describe('Vendedor UI sin operaciones reales', () => {
     await waitFor(() => expect(view.getByText('Tu negocio está activo.')).toBeTruthy());
     expect(mockConsult).toHaveBeenCalledTimes(1);
     expect(view.getByText('Tu negocio está activo.')).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled();
+    expect(view.getByRole('button', { name: 'Editar mi negocio' })).toBeEnabled();
   });
   test('403 no se convierte en rechazo administrativo', async () => {
     mockConsult.mockResolvedValue({ success: false, status: 403, error: 'No autorizado (fixture)' });
