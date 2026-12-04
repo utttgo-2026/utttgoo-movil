@@ -123,12 +123,12 @@ describe('Catálogo AWS sin fallback ni mezcla de fotos/productos mock', () => {
     expect(request.mock.calls.filter(([path]) => path === '/api/v1/products')).toHaveLength(2);
     expect(view.queryByText('No hay alimentos con estos filtros.')).toBeNull();
   });
-  test('avisos AWS conservan guarda y no muestran fixtures como notificaciones reales', async () => {
+  test('avisos AWS muestran habilitación push local sin inventar un historial remoto', async () => {
     const view = await render(<Notifications />);
-    expect(view.getByText('Avisos remotos pendientes de integración')).toBeTruthy();
+    expect(view.getByText('Los avisos de pedidos se reciben en este dispositivo. Al tocar uno, se consultará el pedido con tu sesión actual.')).toBeTruthy();
     expect(view.queryByTestId('notifications-list')).toBeNull(); expect(request).not.toHaveBeenCalled();
     mockAuthenticated = false; await view.rerender(<Notifications />);
     expect(view.getByText('Exploras como invitado')).toBeTruthy();
-    expect(view.queryByText('Avisos remotos pendientes de integración')).toBeNull();
+    expect(view.queryByText('Los avisos de pedidos se reciben en este dispositivo. Al tocar uno, se consultará el pedido con tu sesión actual.')).toBeNull();
   });
 });

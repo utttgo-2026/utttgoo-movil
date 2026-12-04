@@ -1,5 +1,5 @@
 import type { SellerActivationRequest, SellerPatch, SellerActiveResponse } from '@/types/api';
-import { bearerToken, requiredText, sellerBody } from '@/utils/apiValidation';
+import { bearerToken, requiredText, sellerBody, sellerProfilePatchBody } from '@/utils/apiValidation';
 
 import { httpClient } from './httpClient';
 import { sellerActiveResponse } from './catalogContracts';
@@ -29,7 +29,7 @@ export const sellerService = {
   },
   updateMe(token: string, patch: SellerPatch) {
     return httpClient.request('/api/v1/sellers/me', {
-      method: 'PATCH', token: bearerToken(token), body: sellerBody(patch), expectedStatuses: [200],
+      method: 'PATCH', token: bearerToken(token), body: sellerProfilePatchBody(patch), expectedStatuses: [200],
     });
   },
   getById(sellerId: string) {

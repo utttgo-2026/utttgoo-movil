@@ -4,7 +4,13 @@ import * as SecureStore from 'expo-secure-store';
 
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { createAuthSession } from '../authSession';
+import { fetch as expoFetch } from 'expo/fetch';
 import ProfileScreen from '@/app/buyer/(tabs)/profile';
+import EditProfileScreen from '@/app/buyer/(private)/edit-profile';
+import AccountSettingsScreen from '@/app/buyer/(private)/account-settings';
+import DeleteAccountScreen from '@/app/buyer/(private)/delete-account';
+import EditBusinessScreen from '@/app/seller/edit-profile';
+import { SellerEntry } from '@/components/seller/SellerEntry';
 import { productService } from '../api/productService';
 import { orderService } from '../api/orderService';
 import { ApiError } from '../api/errors';
@@ -14,10 +20,24 @@ import { productMetadata } from '../__fixtures__/product';
 
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
-jest.mock('expo-crypto', () => ({ randomUUID: () => '12345678-1234-4123-8123-123456789012' }));
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => '12345678-1234-4123-8123-123456789012',
+  getRandomBytesAsync: async (length: number) => new Uint8Array(length).fill(31),
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  digestStringAsync: async (_algorithm: string, value: string) => jest.requireActual<typeof import('node:crypto')>('node:crypto')
+    .createHash('sha256').update(value).digest('hex'),
+}));
+jest.mock('expo/fetch', () => ({ fetch: jest.fn((...args: Parameters<typeof fetch>) => globalThis.fetch(...args)) }));
 const mockNavigate = jest.fn();
+const mockPush = jest.fn();
 const mockDismissTo = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), navigate: mockNavigate, dismissTo: mockDismissTo }) }));
+const mockBack = jest.fn();
+const mockReplace = jest.fn();
+const mockCanGoBack = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, navigate: mockNavigate, dismissTo: mockDismissTo, back: mockBack, replace: mockReplace, canGoBack: mockCanGoBack }),
+  useFocusEffect: (callback: () => void | (() => void)) => jest.requireActual<typeof React>('react').useEffect(callback, [callback]),
+}));
 jest.mock('@/navigation/useSafeBack', () => ({ useSafeBack: () => jest.fn() }));
 
 jest.mock('expo-secure-store', () => ({
@@ -40,13 +60,15 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
   let transport: jest.SpyInstance<ReturnType<typeof fetch>, Parameters<typeof fetch>>;
   beforeEach(() => {
     jest.clearAllMocks(); storedToken = null;
+    const journal = new Map<string, string>();
     process.env.EXPO_PUBLIC_API_BASE_URL = 'https://aws.example.test';
     secure.isAvailableAsync.mockResolvedValue(true);
-    secure.getItemAsync.mockImplementation(async () => storedToken);
-    secure.setItemAsync.mockImplementation(async (_key, token) => { storedToken = token; });
-    secure.deleteItemAsync.mockImplementation(async () => { storedToken = null; });
+    secure.getItemAsync.mockImplementation(async (key) => key === 'uttgo.aws.jwt' ? storedToken : journal.get(key) ?? null);
+    secure.setItemAsync.mockImplementation(async (key, token) => { if (key === 'uttgo.aws.jwt') storedToken = token; else journal.set(key, token); });
+    secure.deleteItemAsync.mockImplementation(async (key) => { if (key === 'uttgo.aws.jwt') storedToken = null; else journal.delete(key); });
     transport = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const path = String(url);
+      if (path.endsWith('/auth/logout')) return new Response(null, { status: 204 });
       const body = path.endsWith('/auth/login') ? valid : path.endsWith('/auth/me') ? identity : path.endsWith('/users/me') ? profile : null;
       return new Response(JSON.stringify(body), { status: body ? 200 : 404 });
     });
@@ -71,6 +93,195 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     expect(transport).toHaveBeenCalledWith('https://aws.example.test/api/v1/users/me', expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
     expect(JSON.stringify(secure.setItemAsync.mock.calls)).not.toContain('synthetic-password');
   });
+
+  test.each([['Buyer'], ['Seller'], ['Buyer', 'Seller']].map(roles => ({ roles })))('baja propia en la fábrica normal ($roles): exige contraseña y nunca permite elegir otra cuenta', async ({ roles }) => {
+    storedToken = valid.accessToken;
+    const body = (url: string) => url.endsWith('/auth/me') ? { ...identity, roles } : { ...profile, roles };
+    const wire = jest.mocked(expoFetch);
+    const reply = async (url: unknown) => String(url).endsWith('/auth/login')
+      ? new Response(JSON.stringify({ code: 'INVALID_CREDENTIALS' }), { status: 401 })
+      : new Response(JSON.stringify(body(String(url))), { status: 200 });
+    transport.mockImplementation(reply);
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect({ status: result.current.status, error: result.current.sessionError, enabled: result.current.deletionEnabled }).toEqual({ status: 'authenticated', error: undefined, enabled: true }));
+    await expect(result.current.reauthenticateDeletion('another-account', identity.email, 'fixture-password')).rejects.toMatchObject({ reason: 'permit' });
+    expect(wire.mock.calls.filter(([url]) => String(url).endsWith('/auth/login'))).toHaveLength(0);
+    await expect(result.current.reauthenticateDeletion(identity.id, identity.email, 'fixture-password')).rejects.toThrow();
+    expect(wire.mock.calls.filter(([url]) => String(url).endsWith('/auth/login'))).toHaveLength(1);
+    expect(wire).toHaveBeenCalledWith('https://aws.example.test/api/v1/auth/login', expect.objectContaining({ method: 'POST' }));
+    await expect(result.current.submitDeletion(identity.id)).rejects.toThrow();
+    expect(storedToken).toBe(valid.accessToken);
+  });
+
+  test('el editor personal usa PATCH propio, valida el GET posterior y actualiza el contexto sin cerrar sesión', async () => {
+    storedToken = valid.accessToken;
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.user).toEqual(expectedUser));
+    const updated = { ...profile, displayName: 'Nuevo nombre', phone: '+521234567890' };
+    const json = (data: object) => new Response(JSON.stringify(data), { status: 200 });
+    await act(async () => {
+      await expect(result.current.editOwnProfile(valid.user.id)).resolves.toMatchObject({ success: true, data: expectedUser });
+      transport.mockResolvedValueOnce(json(identity)).mockResolvedValueOnce(json(profile)).mockResolvedValueOnce(json(updated))
+        .mockResolvedValueOnce(json(identity)).mockResolvedValueOnce(json(updated));
+      await expect(result.current.editOwnProfile(valid.user.id, { displayName: updated.displayName, phone: updated.phone })).resolves.toMatchObject({ success: true });
+    });
+    const writes = transport.mock.calls.filter(([, options]) => options?.method === 'PATCH');
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toEqual(['https://aws.example.test/api/v1/users/me', expect.objectContaining({ body: JSON.stringify({ displayName: updated.displayName, phone: updated.phone }) })]);
+    expect(transport.mock.calls.at(-1)?.[1]).toMatchObject({ method: 'GET', cache: 'no-store' });
+    expect(result.current.user).toMatchObject({ fullName: updated.displayName, phone: updated.phone });
+    expect(result.current.isAuthenticated).toBe(true);
+  });
+
+  test.each([403, 409])('PATCH personal %i conserva sesión y no confirma edición', async (status) => {
+    storedToken = valid.accessToken;
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    transport.mockResolvedValueOnce(new Response(JSON.stringify(identity), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(profile), { status: 200 })).mockResolvedValueOnce(new Response('{}', { status }));
+    await act(async () => { await expect(result.current.editOwnProfile(valid.user.id, { displayName: 'Nuevo nombre' })).resolves.toMatchObject({ success: false }); });
+    expect(result.current.user).toEqual(expectedUser);
+    expect(storedToken).toBe(valid.accessToken);
+  });
+
+  test.each([true, false])('el perfil confirmado regresa a Perfil con historial=%s', async (canGoBack) => {
+    storedToken = valid.accessToken;
+    mockCanGoBack.mockReturnValue(canGoBack);
+    let latest = profile;
+    transport.mockImplementation(async (url, options) => {
+      if (options?.method === 'PATCH') latest = { ...latest, displayName: 'Nombre actualizado' };
+      return Response.json(String(url).endsWith('/auth/me') ? identity : latest);
+    });
+    const screen = await render(<AuthProvider><EditProfileScreen /><ProfileScreen /></AuthProvider>);
+    const name = await screen.findByLabelText('Nombre completo');
+    expect(name).toHaveDisplayValue(profile.displayName);
+    expect(screen.getByLabelText('Correo institucional')).toHaveProp('editable', false);
+    expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled();
+    await fireEvent.changeText(name, ' Nombre actualizado ');
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(await screen.findByText('Datos actualizados')).toBeOnTheScreen();
+    expect(screen.getByText('Nombre actualizado')).toBeOnTheScreen();
+    expect(transport.mock.calls.filter(([, options]) => options?.method === 'PATCH').map(([, options]) => options?.body))
+      .toEqual([JSON.stringify({ displayName: 'Nombre actualizado' })]);
+    expect(transport.mock.calls.at(-1)).toEqual([expect.stringMatching(/\/users\/me$/), expect.objectContaining({ method: 'GET' })]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Listo' }));
+    if (canGoBack) {
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(mockReplace).not.toHaveBeenCalled();
+    } else {
+      expect(mockReplace).toHaveBeenCalledWith('/buyer/profile');
+      expect(mockBack).not.toHaveBeenCalled();
+    }
+  });
+
+  test('tras el GET de confirmación Mi negocio muestra su nombre nuevo sin cambiar el perfil personal', async () => {
+    storedToken = valid.accessToken;
+    const roles = ['Buyer', 'Seller'];
+    const seller = { sellerId: 'synthetic-seller-id', storeName: 'Negocio fixture', description: 'Descripción inicial', phone: '5551234567',
+      status: 'Active', isActive: true, roles, createdAt: '2026-11-16T12:00:00Z', updatedAt: '2026-11-16T12:00:00Z' };
+    const changed = { ...seller, storeName: 'Nombre nuevo del negocio' };
+    let latest = seller;
+    transport.mockImplementation(async (url, options) => {
+      const path = String(url);
+      if (path.endsWith('/sellers/me')) {
+        if (options?.method === 'PATCH') latest = changed;
+        return Response.json(latest);
+      }
+      return Response.json(path.endsWith('/auth/me') ? { ...identity, roles } : { ...profile, roles });
+    });
+    const screen = await render(<AuthProvider><EditBusinessScreen /><SellerEntry /><ProfileScreen /></AuthProvider>);
+    const editor = await screen.findByLabelText('Nombre del negocio');
+    await screen.findByRole('button', { name: 'Editar mi negocio' });
+    await fireEvent.changeText(editor, changed.storeName);
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(await screen.findByText('Datos actualizados')).toBeOnTheScreen();
+    expect(await screen.findByDisplayValue(changed.storeName)).toHaveProp('editable', false);
+    expect(screen.getByText(profile.displayName)).toBeOnTheScreen();
+    expect(transport.mock.calls.filter(([, options]) => options?.method === 'PATCH'))
+      .toEqual([[expect.stringMatching(/\/sellers\/me$/), expect.objectContaining({ body: JSON.stringify({ storeName: changed.storeName }) })]]);
+  });
+
+  test.each([409, 503])('negocio: PATCH %i bloquea el reenvío hasta la reconsulta explícita', async (status) => {
+    storedToken = valid.accessToken;
+    const roles = ['Buyer', 'Seller'];
+    const seller = { sellerId: 'synthetic-seller-id', storeName: 'Negocio fixture', description: 'Descripción inicial', phone: '5551234567',
+      status: 'Active', isActive: true, roles, createdAt: '2026-11-16T12:00:00Z', updatedAt: '2026-11-16T12:00:00Z' };
+    transport.mockImplementation(async (url, options) => {
+      const path = String(url);
+      if (options?.method === 'PATCH') return Response.json({}, { status });
+      return Response.json(path.endsWith('/sellers/me') ? seller : path.endsWith('/auth/me') ? { ...identity, roles } : { ...profile, roles });
+    });
+    const screen = await render(<AuthProvider><EditBusinessScreen /></AuthProvider>);
+    expect(await screen.findByLabelText('Nombre del negocio')).toHaveDisplayValue(seller.storeName);
+    expect(screen.queryByLabelText('Correo institucional')).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText('Descripción'), 'Otra descripción');
+    const save = () => fireEvent.press(screen.getByRole('button', { name: 'Guardar cambios' }));
+    await save(); await save();
+    const read = await screen.findByRole('button', { name: 'Volver a consultar datos' });
+    expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled();
+    expect(screen.queryByText('Datos actualizados')).toBeNull();
+    await fireEvent.press(read);
+    await waitFor(() => expect(screen.getByLabelText('Descripción')).toHaveDisplayValue(seller.description));
+    const writes = transport.mock.calls.filter(([, options]) => options?.method === 'PATCH');
+    expect(writes).toEqual([[expect.stringMatching(/\/sellers\/me$/), expect.objectContaining({ body: JSON.stringify({ description: 'Otra descripción' }) })]]);
+  });
+
+  test('la confirmación local de cierre no llama a la red ni elimina la sesión', async () => {
+    storedToken = valid.accessToken;
+    const screen = await render(<AuthProvider><ProfileScreen /><AccountSettingsScreen /><DeleteAccountScreen /></AuthProvider>);
+    await screen.findByText(profile.displayName);
+    transport.mockClear();
+    secure.deleteItemAsync.mockClear();
+    await fireEvent.press(screen.getByRole('button', { name: 'Editar perfil' }));
+    expect(mockPush).toHaveBeenCalledWith('/buyer/edit-profile');
+    await fireEvent.press(screen.getByRole('button', { name: 'Configuración de cuenta' }));
+    expect(mockPush).toHaveBeenCalledWith('/buyer/account-settings');
+    await fireEvent.press(screen.getByRole('button', { name: 'Eliminar mi cuenta' }));
+    expect(mockPush).toHaveBeenCalledWith('/buyer/delete-account');
+    expect(screen.getByRole('button', { name: 'Entiendo y quiero eliminar mi cuenta' })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Entiendo y quiero eliminar mi cuenta' }));
+    expect(screen.getByLabelText('Contraseña')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Confirmar eliminación' })).toBeNull();
+    expect(transport).not.toHaveBeenCalled();
+    expect(secure.deleteItemAsync).not.toHaveBeenCalled();
+    expect(storedToken).toBe(valid.accessToken);
+    expect(screen.getByText(profile.displayName)).toBeOnTheScreen();
+  });
+
+  test('PATCH personal con 401 en la sesión vigente invalida el perfil y elimina su token', async () => {
+    storedToken = valid.accessToken;
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    transport.mockResolvedValueOnce(Response.json(identity)).mockResolvedValueOnce(Response.json(profile)).mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    await act(async () => { await expect(result.current.editOwnProfile(valid.user.id, { displayName: 'Nuevo nombre' })).resolves.toMatchObject({ success: false }); });
+    expect(result.current.user).toBeNull();
+    expect(storedToken).toBeNull();
+  });
+
+  test('una respuesta PATCH tardía no modifica ni invalida la cuenta que acaba de iniciar sesión', async () => {
+    storedToken = valid.accessToken;
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => { finish = resolve; });
+    transport.mockResolvedValueOnce(Response.json(identity)).mockResolvedValueOnce(Response.json(profile)).mockReturnValueOnce(response);
+    let pending!: ReturnType<typeof result.current.editOwnProfile>;
+    await act(async () => { pending = result.current.editOwnProfile(valid.user.id, { displayName: 'Nombre tardío' }); });
+    await waitFor(() => expect(transport.mock.calls.at(-1)?.[1]?.method).toBe('PATCH'));
+    await act(async () => { await result.current.logout(); });
+    const second = { ...identity, id: 'second-fixture', email: 'second@uttt.edu.mx' };
+    const secondToken = 'second.synthetic.token';
+    transport.mockResolvedValueOnce(Response.json({ ...valid, accessToken: secondToken, user: { ...valid.user, id: second.id } }))
+      .mockResolvedValueOnce(Response.json(second)).mockResolvedValueOnce(Response.json({ ...profile, id: second.id, email: second.email }));
+    await act(async () => { await expect(result.current.login(second.email, 'synthetic-password')).resolves.toMatchObject({ success: true }); });
+    await act(async () => {
+      finish(Response.json({}, { status: 401 }));
+      await expect(pending).resolves.toMatchObject({ success: false });
+    });
+    expect(result.current.user).toMatchObject({ id: second.id, fullName: profile.displayName });
+    expect(storedToken).toBe(secondToken);
+  });
+
   test('factory real restaurada expone contrato seller completo y consulta Active con mismo JWT, sin POST', async () => {
     storedToken = valid.accessToken;
     const seller = { sellerId: 'synthetic-seller-id', storeName: 'Negocio fixture', description: 'Comida del campus fixture', phone: '5551234567',
@@ -120,7 +331,26 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     expect(storedToken).toBeNull(); expect(result.current.isAuthenticated).toBe(false);
     expect(secure.deleteItemAsync).toHaveBeenCalledWith('uttgo.aws.jwt', { keychainAccessible: 'fixture-device-only' });
     expect(await createAuthSession().restore()).toBeNull();
-    expect(transport).toHaveBeenCalledTimes(3);
+    expect(transport).toHaveBeenCalledTimes(4);
+    expect(transport).toHaveBeenLastCalledWith('https://aws.example.test/api/v1/auth/logout', expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
+  });
+
+  test('sin conexión confirma solo el cierre local y ya no restaura el token', async () => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'synthetic-password');
+    transport.mockRejectedValueOnce(new Error('offline'));
+    await expect(session.logout()).resolves.toEqual({ revocationPending: true });
+    expect(storedToken).toBeNull();
+    await expect(createAuthSession().restore()).resolves.toBeNull();
+  });
+
+  test('un login de reemplazo fallido no permite restaurar la credencial previa', async () => {
+    storedToken = valid.accessToken;
+    transport.mockResolvedValueOnce(new Response('{}', { status: 401 }));
+    const session = createAuthSession();
+    await expect(session.login(identity.email, 'synthetic-password')).rejects.toMatchObject({ status: 401 });
+    expect(storedToken).toBeNull();
+    await expect(createAuthSession().restore()).resolves.toBeNull();
   });
 
   test('preparación de un producto sobrevive403; solo201 válido entrega recibo y limpia preparación', async () => {
@@ -211,7 +441,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
       expect((await login).success).toBe(false);
     });
     expect(storedToken).toBeNull(); expect(result.current.isAuthenticated).toBe(false);
-    expect(secure.setItemAsync).not.toHaveBeenCalled();
+    expect(secure.setItemAsync).not.toHaveBeenCalledWith('uttgo.aws.jwt', valid.accessToken, expect.anything());
   });
 
   test.each([401, 403, 500])('restauración HTTP%s oculta datos y solo401 borra JWT', async (status) => {

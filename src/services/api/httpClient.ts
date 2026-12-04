@@ -4,6 +4,7 @@ import { getApiBaseUrl, parseApiBaseUrl } from './config';
 import { ApiError, backendHttpError } from './errors';
 import { registrationDiagnostic } from './registrationDiagnostics';
 import { catalogRequestSummary, safeCorrelationId, type CatalogSource } from './requestDiagnostics';
+import { authDiagnostic } from '../authDiagnostics';
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
@@ -67,13 +68,16 @@ export class HttpClient {
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
     const freshOrderRead = method === 'GET' && options.token !== undefined && (path.startsWith('/api/v1/orders/') || path === '/api/v1/sellers/me/orders');
-    if (freshOrderRead) headers['Cache-Control'] = 'no-cache';
+    const freshPrivateRead = freshOrderRead || (method === 'GET' && options.token !== undefined && ['/api/v1/auth/me', '/api/v1/users/me', '/api/v1/sellers/me'].includes(path));
+    if (freshPrivateRead) headers['Cache-Control'] = 'no-cache';
     if (options.idempotencyKey !== undefined) {
       if (path !== '/api/v1/orders' || method !== 'POST' || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(options.idempotencyKey)) throw new ApiError('validation', 'No se pudo preparar la compra. Vuelve a seleccionar el alimento.');
       headers['Idempotency-Key'] = options.idempotencyKey;
     }
 
     const controller = new AbortController();
+    const sessionRoute = path === '/api/v1/auth/me' || path === '/api/v1/users/me';
+    const startedAt = Date.now();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
@@ -90,8 +94,9 @@ export class HttpClient {
         // Soporte nativo de redirects debe verificarse; nunca usar endpoints que hagan downgrade.
         redirect: 'error',
         credentials: 'omit',
-        ...(freshOrderRead ? { cache: 'no-store' as const } : {}),
+        ...(freshPrivateRead ? { cache: 'no-store' as const } : {}),
       });
+      if (sessionRoute && response.ok) authDiagnostic('SESSION_VALIDATE_SUCCESS', { method, route: path, status: response.status, duration: Date.now() - startedAt });
       // Capture the actual status even when parsing or expected-status checks later fail.
       if (registration) registrationDiagnostic({ event: 'response', status: response.status });
       const text = await response.text();
@@ -116,6 +121,7 @@ export class HttpClient {
       response.headers.forEach((value, key) => { responseHeaders[key] = value; });
       return { status: response.status, headers: responseHeaders, data };
     } catch (error) {
+      if (sessionRoute) authDiagnostic('AUTH_BOOT_ERROR', { operation: 'request', method, route: path, status: error instanceof ApiError ? error.status : undefined, duration: Date.now() - startedAt });
       const failure = error instanceof ApiError ? error : timedOut ? new ApiError('timeout', 'El servidor tardó demasiado en responder.') : new ApiError('network', 'No fue posible conectar con la API. Revisa la red y las restricciones de transporte del dispositivo.');
       if (diagnosticRequest) failure.diagnosticRequest = diagnosticRequest;
       throw failure;

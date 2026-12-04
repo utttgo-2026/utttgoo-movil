@@ -1,5 +1,8 @@
 # Specification 003 — Flujo del Comprador
 
+### DevSecOps fase 1: compras inciertas
+Reservar UUID criptográfico en SecureStore por cuenta validada antes de POST. Una compra sin confirmar impide otra desde esta instalación incluso tras cambio de sesión o reinicio. Solo respuesta validada o rechazo definitivo libera la intención; `GET /orders/mine` no reconcilia. No repetir el POST automáticamente. Las transiciones inciertas de un pedido existente conservan su versión previa y se liberan solo con lectura posterior que pruebe el estado solicitado en una versión superior. Ver `docs/DEVSECOPS_FASE_1.md`.
+
 ### Historial al cerrar la compra
 Tras POST confirmado, Mis pedidos queda debajo del comprobante y se retiran los pasos de compra. Ver mi pedido sustituye el comprobante por seguimiento. QR solo en seguimiento con estado fresco; el comprobante conserva el acceso y la explicación. Resultado incierto no activa navegación de éxito. Ver SDD006 y MAPA_NAVEGACION.md.
 

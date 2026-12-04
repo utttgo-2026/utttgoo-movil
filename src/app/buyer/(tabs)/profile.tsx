@@ -17,7 +17,7 @@ function ProfileContent() {
   const [logoutError, setLogoutError] = useState<string>();
 
   const handleEditProfile = () => {
-    Alert.alert('Editar perfil', 'Los datos del perfil ya se consultan en AWS. La pantalla de edición aún no está implementada.');
+    router.push('/buyer/edit-profile');
   };
 
   const handleLogout = async () => {
@@ -25,7 +25,10 @@ function ProfileContent() {
     setLogoutError(undefined);
     const result = await logout();
     setLoggingOut(false);
-    if (result.success) router.dismissTo('/welcome');
+    if (result.success) {
+      router.dismissTo('/welcome');
+      if (result.warning) Alert.alert('Sesión cerrada en el teléfono', result.warning);
+    }
     else setLogoutError(result.error);
   };
 
@@ -62,6 +65,7 @@ function ProfileContent() {
         />
         <AppButton label={role === 'seller' ? 'Mi negocio' : 'Quiero vender'} variant="outline" onPress={() => router.navigate('/seller')} />
         {role === 'seller' ? <AppButton label="Pedidos recibidos" icon="receipt-outline" variant="outline" onPress={() => router.navigate('/seller/orders')} /> : null}
+        <AppButton label="Configuración de cuenta" variant="outline" onPress={() => router.push('/buyer/account-settings')} />
 
         <Surface style={styles.settingsCard} bordered>
           <View style={styles.settingsRow}>

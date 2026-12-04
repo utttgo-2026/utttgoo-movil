@@ -19,6 +19,7 @@ jest.mock('../supabase/verificationClient', () => ({ verificationClient: { verif
 jest.mock('../sessionStorage', () => ({ sessionStorage: {
   read: jest.fn().mockResolvedValue(null), save: jest.fn(), clear: jest.fn(),
 } }));
+jest.mock('expo-secure-store', () => ({ getItemAsync: jest.fn().mockResolvedValue(null) }));
 
 function SessionProbe() {
   const { user, isAuthenticated } = useAuth();

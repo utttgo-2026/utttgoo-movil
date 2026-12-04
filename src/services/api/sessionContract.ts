@@ -46,9 +46,11 @@ function validatedEmail(value: unknown): string {
 }
 
 export function validRoles(value: unknown): value is AwsRoles {
-  return Array.isArray(value) && value[0] === 'Buyer' &&
-    (value.length === 1 || (value.length === 2 && value[1] === 'Seller'));
+  return Array.isArray(value) && (value.length === 1 || value.length === 2) &&
+    value.every((role) => role === 'Buyer' || role === 'Seller') && new Set(value).size === value.length;
 }
+
+const sessionRole = (roles: AwsRoles) => roles.some((r) => r === 'Seller') ? 'seller' : 'buyer';
 
 export function decodeAuthMeResponse(data: unknown): AuthMeResponse {
   const value = record(data, invalidMe);
@@ -84,16 +86,16 @@ export const sessionContract: SessionContract = {
   decodeLoginUser: (data, submittedEmail) => {
     const { user } = decodeAwsLoginResponse(data);
     // Login supplies no displayName/email. Keep name absent and use the submitted email for presentation only.
-    return { id: user.id, role: user.roles.length === 2 ? 'seller' : 'buyer', fullName: '', email: institutionalEmail(submittedEmail) };
+    return { id: user.id, role: sessionRole(user.roles), fullName: '', email: institutionalEmail(submittedEmail) };
   },
   decodeIdentity: (data) => {
     const identity = decodeAuthMeResponse(data);
-    return { id: identity.id, email: identity.email, fullName: identity.displayName, role: identity.roles.length === 2 ? 'seller' : 'buyer', accountStatus: 'Active' };
+    return { id: identity.id, email: identity.email, fullName: identity.displayName, role: sessionRole(identity.roles), accountStatus: 'Active' };
   },
   decodeProfile: (data, identity) => {
     const profile = decodeUserProfileResponse(data);
     if (profile.id !== identity.id || profile.email !== identity.email ||
-        (profile.roles.length === 2 ? 'seller' : 'buyer') !== identity.role) return invalidMe();
+        sessionRole(profile.roles) !== identity.role) return invalidMe();
     // Identity controls authorization; the editable profile only supplies presentation fields.
     return { ...identity, fullName: profile.displayName, phone: profile.phone, avatar: profile.avatarUrl };
   },

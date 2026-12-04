@@ -1,4 +1,5 @@
 import { AuthSession } from '../authSession';
+import { orderJournalFixture } from '../__fixtures__/orderJournal';
 import { sessionContract } from '../api/sessionContract';
 import { sellerService } from '../api/sellerService';
 import { ApiError, backendHttpError } from '../api/errors';
@@ -11,6 +12,7 @@ const active: SellerActiveResponse = { ...input, sellerId: 'seller-fixture', sta
 const identity = { id: 'mongo-fixture', email: 'fixture@uttt.edu.mx', displayName: 'Fixture', roles: ['Buyer'], accountStatus: 'Active' };
 function fixture() {
   const deps = {
+    journal: orderJournalFixture(),
     storage: { read: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined), clear: jest.fn().mockResolvedValue(undefined) },
     assertSecureTransport: jest.fn(), contract: sessionContract,
     auth: { login: jest.fn().mockResolvedValue({ status: 200, headers: {}, data: { accessToken: 'synthetic.aws.token', expiresIn: 3600, tokenType: 'Bearer', user: { id: identity.id, roles: ['Buyer'], accountStatus: 'Active' } } }),

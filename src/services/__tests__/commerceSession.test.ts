@@ -1,4 +1,5 @@
 import { AuthSession } from '../authSession';
+import { orderJournalFixture } from '../__fixtures__/orderJournal';
 import { sessionContract } from '../api/sessionContract';
 import { sellerService } from '../api/sellerService';
 import { categoryService } from '../api/categoryService';
@@ -21,6 +22,7 @@ function fixture(isSeller = true) {
   const roles = isSeller ? ['Buyer', 'Seller'] : ['Buyer'];
   const identity = { id: 'aws-user', email: 'fixture@uttt.edu.mx', displayName: 'Fixture', roles, accountStatus: 'Active' };
   const deps = {
+    journal: orderJournalFixture(),
     storage: { read: jest.fn().mockResolvedValue('synthetic.aws.jwt'), save: jest.fn(), clear: jest.fn() },
     assertSecureTransport: jest.fn(), contract: sessionContract,
     auth: { login: jest.fn(), register: jest.fn(), getMe: jest.fn().mockResolvedValue({ status: 200, headers: {}, data: identity }) },
@@ -39,6 +41,33 @@ describe('Comercio privado: permisos, ownership y resultados tardíos', () => {
     jest.spyOn(orderService, 'create').mockResolvedValue(order);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  test('edición del negocio valida el DTO y el negocio propio en la lectura posterior', async () => {
+    const edited = { ...seller, storeName: 'Nuevo negocio' };
+    jest.mocked(sellerService.getMe).mockResolvedValueOnce({ status: 200, headers: {}, data: seller }).mockResolvedValueOnce({ status: 200, headers: {}, data: edited });
+    const update = jest.spyOn(sellerService, 'updateMe').mockResolvedValue({ status: 200, headers: {}, data: edited });
+    const { session } = fixture(); await session.restore();
+    await expect(session.editOwnBusiness('aws-user', { storeName: ' Nuevo negocio ' }, seller.sellerId)).resolves.toEqual(edited);
+    expect(update).toHaveBeenCalledWith('synthetic.aws.jwt', { storeName: 'Nuevo negocio' });
+  });
+
+  test('un borrador de otra cuenta, un SellerId distinto o roles inyectados no se transmiten', async () => {
+    const update = jest.spyOn(sellerService, 'updateMe').mockResolvedValue({ status: 200, headers: {}, data: seller });
+    const { session, deps } = fixture(); await session.restore();
+    await expect(session.editOwnProfile('otro-usuario', { displayName: 'Fixture' })).rejects.toMatchObject({ kind: 'cancelled' });
+    await expect(session.editOwnBusiness('aws-user', { description: 'Fixture' }, 'otro-negocio')).rejects.toMatchObject({ status: 403 });
+    await expect(session.editOwnBusiness('aws-user', { description: 'Fixture', roles: ['Seller'] } as { description: string }, seller.sellerId)).rejects.toMatchObject({ kind: 'validation' });
+    expect(update).not.toHaveBeenCalled(); expect(deps.users.updateMe).not.toHaveBeenCalled();
+  });
+
+  test('PATCH aceptado y lectura fallida no se presentan como actualización confirmada', async () => {
+    const { session, deps } = fixture(); await session.restore();
+    deps.users.updateMe.mockResolvedValueOnce({ status: 200, headers: {}, data: { id: 'aws-user', email: 'fixture@uttt.edu.mx', displayName: 'Nuevo', roles: ['Buyer', 'Seller'], phone: null, avatarUrl: null } });
+    const original = await deps.users.getMe();
+    deps.users.getMe.mockResolvedValueOnce(original).mockRejectedValueOnce(new ApiError('http', 'fixture', 403));
+    await expect(session.editOwnProfile('aws-user', { displayName: 'Nuevo' })).rejects.toMatchObject({ outcomeUncertain: true });
+    expect(deps.users.updateMe).toHaveBeenCalledTimes(1);
+  });
   test('POST503 sigue siendo HTTP503 y queda incierto; consultar no permite otro POST', async () => {
     const failure = new ApiError('http', 'Catalog unavailable fixture', 503); failure.code = 'CATALOG_UNAVAILABLE';
     jest.mocked(productService.create).mockRejectedValue(failure);
@@ -295,6 +324,21 @@ describe('Comercio privado: permisos, ownership y resultados tardíos', () => {
     await expect(session.sellerOrder(order.orderId)).rejects.toMatchObject({ status: 403 });
     await expect(session.changeSellerOrder(order.orderId, 'Accepted')).rejects.toMatchObject({ status: 403 }); expect(spy).not.toHaveBeenCalled();
   });
+  test('validación de notificación exige identidad y negocio participante antes de permitir navegación', async () => {
+    const pushOrderId = '507f1f77bcf86cd799439011';
+    const detail = jest.spyOn(orderService, 'detail').mockResolvedValue(order);
+    const buyer = fixture(false).session; await buyer.restore();
+    await expect(buyer.validatePushOrder(pushOrderId, 'buyer')).resolves.toBe(true);
+    await expect(buyer.validatePushOrder(pushOrderId, 'seller')).resolves.toBe(false);
+    detail.mockResolvedValueOnce({ ...order, buyerId: 'different-user' });
+    await expect(buyer.validatePushOrder(pushOrderId, 'buyer')).resolves.toBe(false);
+    const sellerSession = fixture().session; await sellerSession.restore();
+    await expect(sellerSession.validatePushOrder(pushOrderId, 'seller')).resolves.toBe(true);
+    detail.mockResolvedValueOnce({ ...order, sellerId: 'different-seller' });
+    await expect(sellerSession.validatePushOrder(pushOrderId, 'seller')).resolves.toBe(false);
+    await expect(sellerSession.validatePushOrder('not-an-order-id', 'seller')).resolves.toBe(false);
+    expect(detail).toHaveBeenCalledTimes(4);
+  });
   test.each([['Pending', 'Accepted'], ['Pending', 'Rejected'], ['Accepted', 'InPreparation'], ['InPreparation', 'Ready']] as const)('%s→%s usa versión leída y confirma GET posterior', async (from, to) => {
     jest.spyOn(orderService, 'detail').mockResolvedValueOnce({ ...order, status: from, version: 7 }).mockResolvedValueOnce({ ...order, status: to, version: 8 });
     const spy = jest.spyOn(orderService, 'updateStatus').mockResolvedValue({ orderId: order.orderId, status: to, version: 8 });
@@ -371,14 +415,109 @@ describe('Comercio privado: permisos, ownership y resultados tardíos', () => {
     await session.sellerOrder(order.orderId);
     await expect(session.confirmOrderDelivery(order.orderId, qr)).rejects.toMatchObject({ kind: 'validation' }); expect(confirm).toHaveBeenCalledTimes(1);
   });
-  test('tras GET Ready y una credencial diferente se permite nueva intención, nunca el escaneo anterior', async () => {
+  test('GET Ready no permite otra credencial después de confirmación incierta', async () => {
     const detail = jest.spyOn(orderService, 'detail').mockResolvedValue({ ...order, status: 'Ready' });
-    const confirm = jest.spyOn(orderService, 'confirmDelivery').mockRejectedValueOnce(new ApiError('timeout', 'fixture'))
-      .mockImplementationOnce(async () => { detail.mockResolvedValue({ ...order, status: 'Delivered', version: 2 }); return { orderId: order.orderId, status: 'Delivered', version: 2 }; });
-    const { session } = fixture(); await session.restore();
+    const confirm = jest.spyOn(orderService, 'confirmDelivery').mockRejectedValueOnce(new ApiError('timeout', 'fixture'));
+    const { session, deps } = fixture(); await session.restore();
     await expect(session.confirmOrderDelivery(order.orderId, 'A'.repeat(43))).rejects.toMatchObject({ outcomeUncertain: true });
     await session.sellerOrder(order.orderId);
-    expect((await session.confirmOrderDelivery(order.orderId, 'B'.repeat(43))).status).toBe('Delivered');
-    expect(confirm).toHaveBeenCalledTimes(2); expect(confirm).toHaveBeenLastCalledWith('synthetic.aws.jwt', order.orderId, 'B'.repeat(43));
+    await expect(session.confirmOrderDelivery(order.orderId, 'B'.repeat(43))).rejects.toMatchObject({ outcomeUncertain: true });
+    detail.mockResolvedValue({ ...order, status: 'Delivered', version: order.version + 1 });
+    await session.sellerOrder(order.orderId);
+    await expect(deps.journal.read('aws-user', order.orderId)).resolves.toBeNull();
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  test('POST aplicado y respuesta perdida: un GET anterior, una bandeja vacía y reiniciar no permiten otra compra', async () => {
+    const shared = new Map<string, string>();
+    const { deps } = fixture(false);
+    const session = new AuthSession({ ...deps, journal: orderJournalFixture(shared) });
+    let finishRead!: (data: { items: []; page: number; pageSize: number; totalCount: number }) => void;
+    let startRead!: () => void;
+    const readStarted = new Promise<void>((resolve) => { startRead = resolve; });
+    jest.spyOn(orderService, 'mine').mockImplementation(() => new Promise((resolve) => { finishRead = resolve; startRead(); }));
+    const committed: string[] = [];
+    jest.mocked(orderService.create).mockImplementationOnce(async (_token, _body, key) => { committed.push(key!); throw new ApiError('timeout', 'fixture'); });
+    await session.restore();
+    const prior = session.listBuyerOrders(1); await readStarted;
+    const input = { productId: product.id, quantity: 2 };
+    await expect(session.createOrder(input, 'before-restart')).rejects.toMatchObject({ code: 'ORDER_OUTCOME_UNCERTAIN' });
+    finishRead({ items: [], page: 1, pageSize: 20, totalCount: 0 }); await prior;
+    await session.logout();
+    const restarted = new AuthSession({ ...deps, journal: orderJournalFixture(shared) }); await restarted.restore();
+    await expect(restarted.createOrder(input, 'after-restart')).rejects.toMatchObject({ code: 'ORDER_OUTCOME_UNCERTAIN' });
+    expect(committed).toHaveLength(1); expect(orderService.create).toHaveBeenCalledTimes(1);
+    expect([...shared.values()].map((value) => JSON.parse(value))).toEqual([{ key: committed[0], kind: 'purchase' }]);
+  });
+
+  test('una lectura previa no reconcilia PATCH incierto; un GET nuevo con estado y versión confirmados sí', async () => {
+    let release!: (value: Awaited<ReturnType<typeof orderService.detail>>) => void;
+    let notify!: () => void;
+    const started = new Promise<void>((resolve) => { notify = resolve; });
+    const detail = jest.spyOn(orderService, 'detail').mockImplementationOnce(() => new Promise((resolve) => { release = resolve; notify(); })).mockResolvedValue(order);
+    const write = jest.spyOn(orderService, 'updateStatus').mockRejectedValueOnce(new ApiError('timeout', 'fixture'));
+    const { session, deps } = fixture(); await session.restore();
+    const oldRead = session.sellerOrder(order.orderId); await started;
+    await expect(session.changeSellerOrder(order.orderId, 'Accepted')).rejects.toMatchObject({ outcomeUncertain: true });
+    release({ ...order, status: 'Accepted', version: order.version + 1 }); await oldRead;
+    await expect(session.changeSellerOrder(order.orderId, 'Accepted')).rejects.toMatchObject({ outcomeUncertain: true });
+    await session.sellerOrder(order.orderId);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await deps.journal.read('aws-user', order.orderId)).not.toBeNull();
+    detail.mockResolvedValue({ ...order, status: 'Accepted', version: order.version + 1 });
+    await session.sellerOrder(order.orderId);
+    expect(await deps.journal.read('aws-user', order.orderId)).toBeNull();
+  });
+
+  test('sin persistencia del diario nunca se envía el POST', async () => {
+    const { session, deps } = fixture(false); await session.restore();
+    jest.spyOn(deps.journal, 'reserve').mockRejectedValueOnce(new ApiError('storage', 'fixture'));
+    await expect(session.createOrder({ productId: product.id, quantity: 2 }, 'fixture')).rejects.toMatchObject({ kind: 'storage' });
+    expect(orderService.create).not.toHaveBeenCalled();
+  });
+
+  test('un 401 concurrente invalida la generación antes de que una compra pendiente pueda despacharse', async () => {
+    let finish!: (value: ProductResponse) => void;
+    let notify!: () => void;
+    const started = new Promise<void>((resolve) => { notify = resolve; });
+    jest.mocked(productService.getById).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; notify(); }));
+    jest.spyOn(orderService, 'mine').mockRejectedValue(new ApiError('http', 'fixture', 401));
+    const { session, deps } = fixture(false); await session.restore();
+    const invalidated = jest.fn(); session.subscribeInvalidation(invalidated);
+    const purchase = session.createOrder({ productId: product.id, quantity: 2 }, 'in-flight'); await started;
+    await expect(session.listBuyerOrders(1)).rejects.toMatchObject({ status: 401 });
+    expect(invalidated).toHaveBeenCalledTimes(1); expect(deps.storage.clear).toHaveBeenCalledTimes(1);
+    finish(product);
+    await expect(purchase).rejects.toMatchObject({ kind: 'cancelled' });
+    expect(orderService.create).not.toHaveBeenCalled();
+  });
+
+  test('un POST pendiente y un 401 tardío de A no alteran la cuenta B ni su diario', async () => {
+    let rejectRead!: (cause: Error) => void;
+    let rejectPost!: (cause: Error) => void;
+    let readStarted!: () => void, postStarted!: () => void;
+    const reading = new Promise<void>((resolve) => { readStarted = resolve; });
+    const posting = new Promise<void>((resolve) => { postStarted = resolve; });
+    const mine = jest.spyOn(orderService, 'mine').mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRead = reject; readStarted(); }));
+    jest.mocked(orderService.create).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPost = reject; postStarted(); }));
+    const { session, deps } = fixture(false); await session.restore();
+    const readA = session.listBuyerOrders(1); await reading;
+    const postA = session.createOrder({ productId: product.id, quantity: 2 }, 'a'); await posting;
+    await session.logout();
+    const identity = { id: 'other-buyer', email: 'other@uttt.edu.mx', displayName: 'Fixture B', roles: ['Buyer'], accountStatus: 'Active' };
+    deps.storage.read.mockResolvedValue('new.synthetic.jwt');
+    deps.auth.getMe.mockResolvedValue({ status: 200, headers: {}, data: identity });
+    deps.users.getMe.mockResolvedValue({ status: 200, headers: {}, data: { ...identity, phone: null, avatarUrl: null } });
+    await session.restore();
+    const oldRead = expect(readA).rejects.toMatchObject({ kind: 'cancelled' });
+    const oldPost = expect(postA).rejects.toMatchObject({ kind: 'cancelled' });
+    rejectRead(new ApiError('http', 'old', 401)); rejectPost(new ApiError('timeout', 'old'));
+    await Promise.all([oldRead, oldPost]);
+    expect(deps.storage.clear).toHaveBeenCalledTimes(1);
+    expect(await deps.journal.read('aws-user')).not.toBeNull();
+    expect(await deps.journal.read(identity.id)).toBeNull();
+    mine.mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 });
+    await expect(session.listBuyerOrders(1)).resolves.toMatchObject({ items: [] });
+    expect(mine).toHaveBeenLastCalledWith('new.synthetic.jwt', 1);
   });
 });
