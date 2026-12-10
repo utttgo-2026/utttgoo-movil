@@ -9,10 +9,16 @@ import { ApiError } from '../api/errors';
 import type { ProductResponse, SellerActiveResponse } from '@/types/api';
 import { productMetadata } from '../__fixtures__/product';
 import * as mediaModule from '../api/mediaPr33Client';
+import { reviewService } from '../api/reviewService';
+import * as reviewsConfig from '@/config/reviews';
+import { orderPr27, orderSummaryPr27 } from '../api/orderContractsPr27';
 
 jest.mock('../sessionStorage', () => ({ sessionStorage: {} }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => '12345678-1234-4123-8123-123456789012', CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digestStringAsync: async (_algorithm: string, value: string) => jest.requireActual<typeof import('node:crypto')>('node:crypto').createHash('sha256').update(value).digest('hex') }));
 const input = { name: 'Alimento fixture', description: 'Descripción fixture', ingredients: ['Maíz'], categoryId: 'aws-category', price: 30.25, stock: 4 };
+const assetId = '507f1f77bcf86cd799439011';
+const photo = { uri: 'file:///fixture.jpg', mimeType: 'image/jpeg' as const, size: 4, width: 100, height: 100 };
+const photoScope = (session: AuthSession, productId?: string) => Object.freeze({ account: 'aws-user', sessionRevision: session.productPhotoSessionRevision, productId });
 const product: ProductResponse = { ...input, ...productMetadata, id: 'aws-product', sellerId: 'aws-seller', status: 'Active' };
 const seller: SellerActiveResponse = { sellerId: product.sellerId, storeName: 'Cocina fixture', description: 'Comida fixture', phone: '5551234567',
   status: 'Active', isActive: true, roles: ['Buyer', 'Seller'], createdAt: '2026-11-16T12:00:00Z', updatedAt: '2026-11-16T12:00:00Z' };
@@ -41,6 +47,43 @@ describe('Comercio privado: permisos, ownership y resultados tardíos', () => {
     jest.spyOn(orderService, 'create').mockResolvedValue(order);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  test('hasReview se decodifica sin convertir ausencia o cadenas en autorización', () => {
+    expect(orderPr27({ ...order, hasReview: true }).hasReview).toBe(true);
+    expect(orderSummaryPr27({ ...order, role: 'buyer', hasReview: false }).hasReview).toBe(false);
+    expect(orderPr27(order).hasReview).toBeUndefined();
+    expect(() => orderPr27({ ...order, hasReview: 'false' })).toThrow();
+  });
+
+  test('una publicación confirmada actualiza detalle y lista, y no admite otro POST', async () => {
+    jest.spyOn(reviewsConfig, 'reviewsAvailable').mockReturnValue(true);
+    const delivered = { ...order, orderId: assetId, status: 'Delivered' as const, hasReview: false };
+    jest.spyOn(orderService, 'detail').mockResolvedValue(delivered);
+    jest.spyOn(orderService, 'mine').mockResolvedValue({ items: [{ ...delivered, role: 'buyer' }], page: 1, pageSize: 20, totalCount: 1 });
+    const create = jest.spyOn(reviewService, 'create').mockResolvedValue({ reviewId: assetId, sellerId: order.sellerId, productId: order.productId, rating: 5, comment: null, createdAt: order.createdAt });
+    const { session } = fixture(false); await session.restore();
+    const signal = new AbortController().signal;
+    await session.publishReview(assetId, { rating: 5 }, signal);
+    await expect(session.buyerOrder(assetId)).resolves.toMatchObject({ hasReview: true });
+    await expect(session.listBuyerOrders(1)).resolves.toMatchObject({ items: [{ hasReview: true }] });
+    await expect(session.publishReview(assetId, { rating: 5 }, signal)).rejects.toMatchObject({ code: 'REVIEW_ALREADY_EXISTS' });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  test('una carrera 409 confirma pedido calificado; un 422 no lo confirma', async () => {
+    jest.spyOn(reviewsConfig, 'reviewsAvailable').mockReturnValue(true);
+    const delivered = { ...order, orderId: assetId, status: 'Delivered' as const, hasReview: false };
+    jest.spyOn(orderService, 'detail').mockResolvedValue(delivered);
+    const create = jest.spyOn(reviewService, 'create').mockRejectedValueOnce(Object.assign(new ApiError('http', 'Rechazado', 422), { code: 'CONTENT_MODERATION_REJECTED' }))
+      .mockRejectedValueOnce(Object.assign(new ApiError('http', 'Duplicado', 409), { code: 'REVIEW_ALREADY_EXISTS' }));
+    const { session } = fixture(false); await session.restore();
+    const signal = new AbortController().signal;
+    await expect(session.publishReview(assetId, { rating: 1 }, signal)).rejects.toMatchObject({ status: 422 });
+    await expect(session.buyerOrder(assetId)).resolves.toMatchObject({ hasReview: false });
+    await expect(session.publishReview(assetId, { rating: 1 }, signal)).rejects.toMatchObject({ status: 409 });
+    await expect(session.buyerOrder(assetId)).resolves.toMatchObject({ hasReview: true });
+    expect(create).toHaveBeenCalledTimes(2);
+  });
 
   test('edición del negocio valida el DTO y el negocio propio en la lectura posterior', async () => {
     const edited = { ...seller, storeName: 'Nuevo negocio' };
@@ -78,9 +121,23 @@ describe('Comercio privado: permisos, ownership y resultados tardíos', () => {
     await expect(session.createProduct({ ...input, name: 'Otro producto' })).rejects.toMatchObject({ code: 'PRODUCT_OUTCOME_UNCERTAIN' });
     expect(productService.create).toHaveBeenCalledTimes(1);
   });
+  test('503 de Guardrails confirma que el producto no se guardó y permite reintentar manualmente', async () => {
+    const failure = Object.assign(new ApiError('http', 'Revisión no disponible', 503), { code: 'TEXT_MODERATION_UNAVAILABLE' });
+    jest.mocked(productService.create).mockRejectedValueOnce(failure);
+    const { session } = fixture(); await session.restore();
+    await expect(session.createProduct(input)).rejects.toBe(failure);
+    expect(failure.outcomeUncertain).toBeUndefined();
+    await expect(session.createProduct(input)).resolves.toEqual(product);
+  });
+  test('503 de Guardrails en negocio conserva el rechazo definitivo del PATCH', async () => {
+    const failure = Object.assign(new ApiError('http', 'Revisión no disponible', 503), { code: 'TEXT_MODERATION_UNAVAILABLE' });
+    jest.spyOn(sellerService, 'updateMe').mockRejectedValueOnce(failure);
+    const { session } = fixture(); await session.restore();
+    await expect(session.editOwnBusiness('aws-user', { description: 'Comida casera' }, seller.sellerId)).rejects.toBe(failure);
+  });
   test('Media real cerrado no autoriza ni transmite peticiones', async () => {
     const { session, deps } = fixture(); await session.restore(); deps.auth.getMe.mockClear();
-    await expect(session.productPhotoOperation('upload', { uri: 'file:///fixture.jpg', mimeType: 'image/jpeg', size: 4, width: 100, height: 100 })).rejects.toMatchObject({ kind: 'contract_unavailable' });
+    await expect(session.productPhotoOperation('upload', photoScope(session), photo)).rejects.toMatchObject({ kind: 'contract_unavailable' });
     expect(deps.auth.getMe).not.toHaveBeenCalled();
   });
   test('capa preparada revalida Seller y reintenta solo confirm con mismo asset', async () => {
@@ -89,20 +146,70 @@ describe('Comercio privado: permisos, ownership y resultados tardíos', () => {
     const confirm = jest.spyOn(mediaModule.mediaPr33Client, 'confirm').mockRejectedValueOnce(new ApiError('timeout', 'Fixture'))
       .mockResolvedValueOnce({ mediaAssetId: '507f1f77bcf86cd799439011', status: 'PendingModeration' });
     const { session } = fixture(); await session.restore();
-    await session.productPhotoOperation('upload', { uri: 'file:///fixture.jpg', mimeType: 'image/jpeg', size: 4, width: 100, height: 100 });
-    await expect(session.productPhotoOperation('confirm')).rejects.toMatchObject({ kind: 'timeout' });
-    expect(await session.productPhotoOperation('confirm')).toMatchObject({ status: 'PendingModeration' });
+    const scope = photoScope(session);
+    await session.productPhotoOperation('upload', scope, photo);
+    await expect(session.productPhotoOperation('confirm', scope)).rejects.toMatchObject({ kind: 'timeout' });
+    expect(await session.productPhotoOperation('confirm', scope)).toMatchObject({ status: 'PendingModeration' });
     expect(upload).toHaveBeenCalledTimes(1); expect(confirm).toHaveBeenCalledTimes(2);
     expect(confirm).toHaveBeenLastCalledWith('synthetic.aws.jwt', '507f1f77bcf86cd799439011');
     const buyer = fixture(false).session; await buyer.restore();
-    await expect(buyer.productPhotoOperation('upload', { uri: 'file:///fixture.jpg', mimeType: 'image/jpeg', size: 4, width: 100, height: 100 })).rejects.toMatchObject({ status: 403 });
+    await expect(buyer.productPhotoOperation('upload', photoScope(buyer), photo)).rejects.toMatchObject({ status: 403 });
     expect(upload).toHaveBeenCalledTimes(1);
   });
-  test('capa preparada impide POST con asset PendingModeration', async () => {
+  test.each(['PendingModeration', 'Rejected', 'ProcessingFailed'] as const)('impide POST y PATCH con asset %s incluso si se subió en su propia selección', async (status) => {
     jest.spyOn(mediaModule, 'requireRealProductMedia').mockImplementation(() => undefined);
-    jest.spyOn(mediaModule.mediaPr33Client, 'status').mockResolvedValue({ mediaAssetId: '507f1f77bcf86cd799439011', status: 'PendingModeration', imageUrl: null, imageUrlExpiresAt: null });
+    jest.spyOn(mediaModule.mediaPr33Client, 'upload').mockResolvedValue(assetId);
+    jest.spyOn(mediaModule.mediaPr33Client, 'status').mockResolvedValue({ mediaAssetId: assetId, status, imageUrl: null, imageUrlExpiresAt: null });
     const { session } = fixture(); await session.restore();
-    await expect(session.createProduct({ ...input, mediaAssetId: '507f1f77bcf86cd799439011' })).rejects.toMatchObject({ kind: 'validation' });
+    const draft = photoScope(session); const editor = photoScope(session, product.id);
+    await session.productPhotoOperation('upload', draft, photo);
+    await session.productPhotoOperation('upload', editor, photo);
+    await expect(session.createProduct({ ...input, mediaAssetId: assetId }, draft)).rejects.toMatchObject({ kind: 'validation' });
+    await expect(session.ownProduct(product.id, { mediaAssetId: assetId }, editor)).rejects.toMatchObject({ kind: 'validation' });
+    expect(productService.create).not.toHaveBeenCalled(); expect(productService.update).not.toHaveBeenCalled();
+  });
+  test('reintento explícito antes del PUT; tras el PUT incierto, solo lectura del mismo asset', async () => {
+    jest.spyOn(mediaModule, 'requireRealProductMedia').mockImplementation(() => undefined);
+    const upload = jest.spyOn(mediaModule.mediaPr33Client, 'upload')
+      .mockRejectedValueOnce(new ApiError('network', 'Solicitud de intención sin respuesta'))
+      .mockImplementationOnce(async (_token, _photo, _check, dispatch) => {
+        dispatch?.(assetId);
+        throw new ApiError('network', 'PUT sin respuesta');
+      });
+    const status = jest.spyOn(mediaModule.mediaPr33Client, 'status').mockResolvedValue({ mediaAssetId: assetId, status: 'PendingUpload', imageUrl: null, imageUrlExpiresAt: null });
+    const confirm = jest.spyOn(mediaModule.mediaPr33Client, 'confirm');
+    const { session } = fixture(); await session.restore(); const scope = photoScope(session);
+    const prePut = await session.productPhotoOperation('upload', scope, photo).catch((error: ApiError) => error);
+    expect(prePut).toMatchObject({ kind: 'network' }); expect(prePut).not.toHaveProperty('outcomeUncertain', true);
+    await expect(session.productPhotoOperation('upload', scope, photo)).rejects.toMatchObject({ outcomeUncertain: true });
+    await expect(session.productPhotoOperation('upload', scope, photo)).rejects.toMatchObject({ kind: 'validation' });
+    await expect(session.productPhotoOperation('confirm', scope)).rejects.toMatchObject({ kind: 'validation' });
+    await expect(session.productPhotoOperation('status', scope)).resolves.toMatchObject({ status: 'PendingUpload' });
+    expect(status).toHaveBeenCalledWith('synthetic.aws.jwt', assetId);
+    expect(upload).toHaveBeenCalledTimes(2); expect(confirm).not.toHaveBeenCalled();
+  });
+  test('Approved solo permite asociar desde la selección, negocio, destino y sesión originales', async () => {
+    jest.spyOn(mediaModule, 'requireRealProductMedia').mockImplementation(() => undefined);
+    const otherAsset = '507f1f77bcf86cd799439012';
+    jest.spyOn(mediaModule.mediaPr33Client, 'upload').mockResolvedValueOnce(assetId).mockResolvedValueOnce(otherAsset);
+    const status = jest.spyOn(mediaModule.mediaPr33Client, 'status').mockImplementation(async (_token, id) => ({ mediaAssetId: id, status: 'Approved', imageUrl: null, imageUrlExpiresAt: null }));
+    const { session } = fixture(); await session.restore();
+    const draft = photoScope(session); const editor = photoScope(session, product.id);
+    await session.productPhotoOperation('upload', draft, photo);
+    await session.productPhotoOperation('upload', editor, photo);
+    await session.productPhotoOperation('status', draft);
+    expect(status).toHaveBeenLastCalledWith('synthetic.aws.jwt', assetId);
+    await expect(session.createProduct({ ...input, mediaAssetId: assetId }, { ...draft })).rejects.toMatchObject({ kind: 'validation' });
+    await expect(session.createProduct({ ...input, mediaAssetId: otherAsset }, draft)).rejects.toMatchObject({ kind: 'validation' });
+    await expect(session.ownProduct(product.id, { mediaAssetId: assetId }, draft)).rejects.toMatchObject({ kind: 'validation' });
+    jest.mocked(sellerService.getMe).mockResolvedValueOnce({ status: 200, headers: {}, data: { ...seller, sellerId: 'other' } });
+    await expect(session.createProduct({ ...input, mediaAssetId: assetId }, draft)).rejects.toMatchObject({ kind: 'validation' });
+    expect(productService.create).not.toHaveBeenCalled(); expect(productService.update).not.toHaveBeenCalled();
+    await expect(session.ownProduct(product.id, { mediaAssetId: otherAsset }, editor)).resolves.toEqual(product);
+    expect(productService.update).toHaveBeenCalledTimes(1);
+    await session.restore(); // Same account, new session generation.
+    await expect(session.productPhotoOperation('status', draft)).rejects.toMatchObject({ kind: 'cancelled' });
+    await expect(session.createProduct({ ...input, mediaAssetId: assetId }, draft)).rejects.toMatchObject({ kind: 'validation' });
     expect(productService.create).not.toHaveBeenCalled();
   });
   test('un rechazo de autorización del PUT S3 no borra el JWT de API', async () => {
@@ -110,7 +217,7 @@ describe('Comercio privado: permisos, ownership y resultados tardíos', () => {
     const failure = new ApiError('http', 'S3 no confirmó la subida.', 401); failure.code = 'S3_UPLOAD_FAILED';
     jest.spyOn(mediaModule.mediaPr33Client, 'upload').mockRejectedValue(failure);
     const { session, deps } = fixture(); await session.restore();
-    await expect(session.productPhotoOperation('upload', { uri: 'file:///fixture.jpg', mimeType: 'image/jpeg', size: 4, width: 100, height: 100 })).rejects.toBe(failure);
+    await expect(session.productPhotoOperation('upload', photoScope(session), photo)).rejects.toBe(failure);
     expect(deps.storage.clear).not.toHaveBeenCalled();
   });
   test('lista todas las páginas públicas y filtra por sellerId real, sin mezclar vendedores', async () => {

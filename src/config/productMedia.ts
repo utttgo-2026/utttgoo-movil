@@ -1,11 +1,13 @@
 /** Evaluate at use time, not as a module-load snapshot. Expo still requires rebundling changed .env. */
 export function isRealProductMediaEnabled(): boolean {
-  return __DEV__ && process.env.EXPO_PUBLIC_MEDIA_REAL === 'controlled' && process.env.EXPO_PUBLIC_MEDIA_DEMO !== 'pr33';
+  return process.env.EXPO_PUBLIC_MEDIA_DEMO !== 'pr33' &&
+    (__DEV__ ? process.env.EXPO_PUBLIC_MEDIA_REAL === 'controlled' : process.env.EXPO_PUBLIC_MEDIA_RELEASE !== 'disabled');
 }
 /** Only public configuration classifications; never print environment objects or unknown values. */
 export function productMediaBlockReason(): string | undefined {
-  if (!__DEV__) return 'Las subidas reales no están habilitadas en builds de producción.';
+  if (isRealProductMediaEnabled()) return undefined;
   if (process.env.EXPO_PUBLIC_MEDIA_DEMO === 'pr33') return 'Está activo EXPO_PUBLIC_MEDIA_DEMO=pr33; desactiva la demostración para la prueba real.';
+  if (!__DEV__) return 'Las subidas reales están deshabilitadas en esta compilación de producción.';
   if (!process.env.EXPO_PUBLIC_MEDIA_REAL) return 'EXPO_PUBLIC_MEDIA_REAL no está configurado en este bundle. Usa controlled y reinicia Metro con caché limpia.';
   if (process.env.EXPO_PUBLIC_MEDIA_REAL !== 'controlled') return 'EXPO_PUBLIC_MEDIA_REAL no coincide exactamente con controlled en este bundle. Corrige la configuración y reinicia Metro.';
   return undefined;

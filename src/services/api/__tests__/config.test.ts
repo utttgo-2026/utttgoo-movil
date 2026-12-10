@@ -1,10 +1,14 @@
-import { getApiBaseUrl, parseApiBaseUrl } from '../config';
+import { getApiBaseUrl, parseApiBaseUrl, VERIFIED_API_ORIGIN } from '../config';
 
 describe('Configuración API', () => {
   const previous = process.env.EXPO_PUBLIC_API_BASE_URL;
   afterEach(() => {
     if (previous === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
     else process.env.EXPO_PUBLIC_API_BASE_URL = previous;
+  });
+
+  test('el pin de origen verificado es el backend HTTPS auditado', () => {
+    expect(VERIFIED_API_ORIGIN).toBe('https://3.129.142.54.nip.io');
   });
 
   test.each([

@@ -11,10 +11,21 @@ export type ApiErrorKind =
   | 'storage'
   | 'cancelled';
 
+export type RejectedTextField = { field: string; message: string };
+export const textModerationRejected = 'CONTENT_MODERATION_REJECTED';
+export const textModerationUnavailable = 'TEXT_MODERATION_UNAVAILABLE';
+export const textReviewUnavailableMessage = 'No pudimos revisar el contenido en este momento. Intenta de nuevo en unos minutos.';
+
+export function isTextReviewUnavailable(error: unknown) {
+  return error instanceof ApiError && error.status === 503 && error.code === textModerationUnavailable;
+}
+
 export class ApiError extends Error {
   public responseCorrelationId?: string;
   public diagnosticRequest?: import('./requestDiagnostics').SafeCatalogRequest;
   public outcomeUncertain?: boolean;
+  public retryAfterMs?: number;
+  public rejectedFields?: readonly RejectedTextField[];
   constructor(
     public readonly kind: ApiErrorKind,
     message: string,
@@ -28,7 +39,13 @@ export class ApiError extends Error {
   public code?: string;
 }
 
-export function backendHttpError(status: number, data: unknown): ApiError {
+export const sessionReplacedMessage = 'Tu sesión se cerró porque se inició sesión en otro dispositivo.';
+
+export function isSessionReplaced(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.kind === 'http' && error.status === 401 && error.code === 'SESSION_REPLACED';
+}
+
+export function backendHttpError(status: number, data: unknown, retainData = true): ApiError {
   const messages: Record<string, string> = {
     ORDER_NOT_FOUND: 'No se encontró un pedido disponible para tu cuenta.', ORDER_FORBIDDEN: 'No tienes permiso para realizar esta acción en el pedido.',
     ORDER_STATE_CONFLICT: 'El estado del pedido cambió. Actualízalo antes de continuar.', ORDER_VERSION_CONFLICT: 'El pedido se actualizó desde otro dispositivo. Consulta su estado de nuevo.',
@@ -45,16 +62,42 @@ export function backendHttpError(status: number, data: unknown): ApiError {
     INVALID_OBJECT: 'El archivo subido no coincide con el tipo o tamaño autorizado. Selecciona otra fotografía.',
     ASSET_NOT_FOUND: 'No se encontró una fotografía accesible para esta cuenta.',
     VALIDATION_ERROR: httpErrorMessage(400), RATE_LIMITED: httpErrorMessage(429),
+    INVALID_REQUEST: httpErrorMessage(400), FORBIDDEN: httpErrorMessage(403), SELLER_ACCOUNT_NOT_ACTIVE: 'La cuenta de vendedor no está activa.',
+    ACCOUNT_NOT_ACTIVE: 'La cuenta no está activa.', NOTIFICATION_NOT_FOUND: 'Este aviso ya no está disponible.',
+    NOTIFICATION_UNAVAILABLE: 'El servicio de avisos no está disponible temporalmente.',
+    AI_DESCRIPTION_UNAVAILABLE: 'No pudimos generar una descripción. Puedes escribirla manualmente.',
+    CONTENT_MODERATION_REJECTED: 'El contenido no cumple las normas de la comunidad. Revisa los campos marcados.',
+    TEXT_MODERATION_UNAVAILABLE: textReviewUnavailableMessage,
+    REVIEW_ALREADY_EXISTS: 'Ya calificaste este pedido',
+    REVIEW_UNAVAILABLE: 'El servicio de reseñas no está disponible temporalmente.',
+    MEDIA_SIZE_MISMATCH: 'El tamaño de la fotografía no coincide. Elige otra imagen.',
+    MEDIA_MIME_MISMATCH: 'El formato de la fotografía no coincide. Elige otra imagen.',
+    MEDIA_CONTENT_INVALID: 'No se pudo leer el contenido de la fotografía. Elige otra imagen.',
+    MEDIA_OBJECT_NOT_UPLOADED: 'El archivo aún no está disponible para revisión.',
     CATALOG_UNAVAILABLE: 'El catálogo AWS no está disponible temporalmente.', SELLER_UNAVAILABLE: 'El servicio de vendedores no está disponible temporalmente.',
   };
   let code: string | undefined;
+  let rejectedFields: RejectedTextField[] | undefined;
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     const value = data as Record<string, unknown>;
-    if (value.status === status && typeof value.correlationId === 'string' && typeof value.message === 'string' &&
-        typeof value.code === 'string' && Object.prototype.hasOwnProperty.call(messages, value.code)) code = value.code;
+    if ((value.status === status || value.status === String(status)) && typeof value.correlationId === 'string' && typeof value.message === 'string' &&
+        typeof value.code === 'string') {
+      if (status === 401 && value.code === 'SESSION_REPLACED') return Object.assign(new ApiError('http', sessionReplacedMessage, 401), { code: value.code });
+      if (Object.prototype.hasOwnProperty.call(messages, value.code) &&
+          (value.code !== textModerationRejected || status === 422) && (value.code !== textModerationUnavailable || status === 503)) code = value.code;
+      if (code === textModerationRejected && Array.isArray(value.rejectedFields)) {
+        rejectedFields = value.rejectedFields.slice(0, 64).flatMap((item: unknown) => {
+          if (!item || typeof item !== 'object') return [];
+          const { field, message } = item as Partial<RejectedTextField>;
+          if (typeof field !== 'string' || !field || field.length > 100 || typeof message !== 'string' || !message.trim() || message.length > 500 || /[\p{Cc}\p{Cf}]/u.test(message)) return [];
+          return [{ field, message }];
+        });
+      }
+    }
   }
-  const error = new ApiError('http', code ? messages[code] : httpErrorMessage(status), status, data);
+  const error = new ApiError('http', code ? messages[code] : httpErrorMessage(status), status, retainData ? data : undefined);
   error.code = code;
+  if (rejectedFields) error.rejectedFields = rejectedFields;
   return error;
 }
 

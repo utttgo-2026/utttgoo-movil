@@ -1,6 +1,6 @@
 /** Correlation identifiers supported by observed .NET responses, UUID/W3C and hex traces. */
 export function safeCorrelationId(value: unknown): string | undefined {
-  return typeof value === 'string' && (/^[a-f\d-]{8,100}$/i.test(value) || /^[A-Z0-9]{8,32}:[A-F0-9]{8,16}$/.test(value)) ? value : undefined;
+  return typeof value === 'string' && (/^[a-f\d-]{8,100}$/i.test(value) || /^[A-Z0-9]{8,32}:[A-F0-9]{8,16}$/.test(value) || /^req-[a-z]{16,64}$/.test(value)) ? value : undefined;
 }
 export type CatalogSource = 'catalog-service' | 'seller-products' | 'buyer-home' | 'buyer-search' | 'buyer-category' | 'buyer-available' | 'buyer-product-detail' | 'product-image-renewal' | 'seller-editor' | 'seller-create';
 export interface SafeCatalogRequest { version: 'catalog-v2'; source: CatalogSource; startedAt: string; method: string; path: string; url?: string; urlRedacted: boolean; query: Record<string, unknown>; body?: Record<string, unknown> }

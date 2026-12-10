@@ -2,12 +2,12 @@ import { httpClient } from '../httpClient';
 import { mediaPr33Client } from '../mediaPr33Client';
 import { productPatchBody, productService } from '../productService';
 import { productMetadata } from '../../__fixtures__/product';
-import { backendHttpError } from '../errors';
+import { ApiError, backendHttpError } from '../errors';
 import { getMediaDiagnostic } from '../mediaDiagnostics';
 
 // Enable only within this isolated Jest module to exercise the prepared HTTP adapter.
 jest.mock('@/config/productMedia', () => ({ ...jest.requireActual('@/config/productMedia'), isRealProductMediaEnabled: () => true }));
-jest.mock('../config', () => ({ getApiBaseUrl: () => 'https://3.129.142.54.nip.io' }));
+jest.mock('../config', () => ({ getApiBaseUrl: () => 'https://3.129.142.54.nip.io', VERIFIED_API_ORIGIN: 'https://3.129.142.54.nip.io' }));
 const mockPut = jest.fn();
 const mockFileBytes = new Uint8Array([255, 216, 255, 1]);
 jest.mock('expo/fetch', () => ({ fetch: (...args: unknown[]) => mockPut(...args) }));
@@ -28,8 +28,8 @@ describe('Adaptador tipado PR33 con HTTP y PUT simulados', () => {
     expect(mockPut).toHaveBeenCalledWith(signed.uploadUrl, expect.objectContaining({ method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, redirect: 'error', credentials: 'omit', body: new Uint8Array([255, 216, 255, 1]) }));
     expect(await mediaPr33Client.confirm('jwt-fixture', assetId)).toEqual({ mediaAssetId: assetId, status: 'PendingModeration' });
     expect((await mediaPr33Client.status('jwt-fixture', assetId)).status).toBe('Approved');
-    expect(request).toHaveBeenCalledWith('/api/v1/media/confirm', expect.objectContaining({ body: { mediaAssetId: assetId } }));
-    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/v1/media/upload-url', '/api/v1/media/confirm', `/api/v1/media/${assetId}`]);
+    expect(request).toHaveBeenCalledWith(`/api/v1/media/${assetId}/complete`, { method: 'POST', token: 'jwt-fixture', expectedStatuses: [200], signal: undefined });
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/v1/media/upload-url', `/api/v1/media/${assetId}/complete`, `/api/v1/media/${assetId}`]);
     expect(mockPut.mock.calls[0][1].headers).toEqual(signed.headers);
   });
   test('rechaza headers adicionales y destinos ajenos sin PUT', async () => {
@@ -38,6 +38,22 @@ describe('Adaptador tipado PR33 con HTTP y PUT simulados', () => {
     request.mockResolvedValue({ status: 201, headers: {}, data: { ...signed, uploadUrl: 'https://evil.test/x' } });
     await expect(mediaPr33Client.upload('fixture', photo, () => undefined)).rejects.toMatchObject({ kind: 'invalid_response' });
     expect(mockPut).not.toHaveBeenCalled();
+  });
+  test('solo registra el comienzo del PUT al entregar los bytes al transporte', async () => {
+    const start = jest.fn();
+    const request = jest.spyOn(httpClient, 'request').mockResolvedValue({ status: 201, headers: {}, data: signed });
+    let checks = 0;
+    await expect(mediaPr33Client.upload('fixture', photo, () => {
+      if (++checks === 3) throw new ApiError('cancelled', 'Cambio de sesión');
+    }, start)).rejects.toMatchObject({ kind: 'cancelled' });
+    expect(start).not.toHaveBeenCalled(); expect(mockPut).not.toHaveBeenCalled();
+    mockPut.mockImplementationOnce(() => {
+      expect(start).toHaveBeenCalledWith(assetId);
+      return Promise.reject(new Error('fixture connection closed'));
+    });
+    await expect(mediaPr33Client.upload('fixture', photo, () => undefined, start)).rejects.toMatchObject({ kind: 'network' });
+    expect(start).toHaveBeenCalledTimes(1); expect(mockPut).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/v1/media/upload-url', '/api/v1/media/upload-url']);
   });
   test('PATCH distingue conservar, quitar y reemplazar', () => {
     expect(productPatchBody({ stock: 4 })).toEqual({ stock: 4 });

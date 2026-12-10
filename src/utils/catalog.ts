@@ -1,6 +1,7 @@
 import type { Href } from 'expo-router';
 import type { FoodAvailability, FoodItem } from '@/types/models';
 import type { ProductSort } from '@/types/api';
+import { catalogSearchMax, fieldIssue, filterPrice, hasTextControls } from './apiValidation';
 
 export type CatalogParams = Record<string, string | string[] | undefined>;
 export interface CatalogSelection {
@@ -18,13 +19,14 @@ export function singleParam(value: string | string[] | undefined): string | unde
 
 export function readCatalogSelection(params: CatalogParams): CatalogSelection {
   const availability = singleParam(params.availability);
-  const price = singleParam(params.maxPrice);
-  const parsedPrice = price?.trim() ? Number(price) : NaN;
+  const price = singleParam(params.maxPrice) ?? '';
+  const parsedPrice = fieldIssue(() => filterPrice(price)) ? undefined : filterPrice(price);
+  const query = singleParam(params.query) ?? '';
   return {
     categoryId: Array.isArray(params.categoryId) ? '[invalid]' : singleParam(params.categoryId),
-    query: singleParam(params.query) ?? '',
+    query: hasTextControls(query) ? '' : query.slice(0, catalogSearchMax + 1),
     availability: availability === 'available' || availability === 'sold-out' || availability === 'scheduled' ? availability : 'all',
-    maxPrice: Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : undefined,
+    maxPrice: parsedPrice,
     sort: params.sort === 'price' ? 'price' : 'rating',
     ...(['price_asc', 'price_desc', 'name_asc', 'created_desc'].includes(singleParam(params.awsSort) ?? '') ? { awsSort: params.awsSort as ProductSort } : {}),
   };

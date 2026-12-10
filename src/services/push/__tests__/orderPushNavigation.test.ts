@@ -1,4 +1,4 @@
-import { acceptInitialNotificationResponse, createOrderEventDeduper, navigateToValidatedOrder } from '../orderPushNavigation';
+import { acceptInitialNotificationResponse, authorizeForegroundOrder, createOrderEventDeduper, navigateToValidatedOrder } from '../orderPushNavigation';
 import type { OrderPushIntent } from '../orderPushPayload';
 
 const buyerIntent: OrderPushIntent = { eventId: 'event-buyer', orderId: '507f1f77bcf86cd799439011', audience: 'buyer', eventType: 'order.status.changed', status: 'Accepted' };
@@ -38,4 +38,31 @@ test('cold-start response is forwarded to the same payload acceptance path; null
   acceptInitialNotificationResponse(response, accept);
   expect(accept).toHaveBeenCalledTimes(1);
   expect(accept).toHaveBeenCalledWith(response);
+});
+
+test('foreground never displays a rejected or stale event, and displays authorized duplicates only once', async () => {
+  const deduper = createOrderEventDeduper();
+  let current = true;
+  const authorize = (validate: () => Promise<boolean>) => authorizeForegroundOrder(buyerIntent, validate, () => current, deduper.accept);
+  expect(await authorize(async () => false)).toBe(false);
+  expect(await authorize(async () => { current = false; return true; })).toBe(false);
+  current = true;
+  expect(await Promise.all([authorize(async () => true), authorize(async () => true)])).toEqual([true, false]);
+});
+
+test.each([true, false])('slow foreground authorization suppresses remote and only permits deferred display in the same session (%s)', async (stillCurrent) => {
+  jest.useFakeTimers();
+  try {
+    let resolve!: (allowed: boolean) => void;
+    let current = true;
+    let deferred: Promise<boolean> | undefined;
+    const validation = new Promise<boolean>((done) => { resolve = done; });
+    const result = authorizeForegroundOrder(buyerIntent, () => validation, () => current, createOrderEventDeduper().accept,
+      2000, (work) => { deferred = work; });
+    await jest.advanceTimersByTimeAsync(2000);
+    await expect(result).resolves.toBe(false);
+    current = stillCurrent;
+    resolve(true);
+    await expect(deferred).resolves.toBe(stillCurrent);
+  } finally { jest.useRealTimers(); }
 });

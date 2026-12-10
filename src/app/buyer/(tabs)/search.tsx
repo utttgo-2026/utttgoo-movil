@@ -12,15 +12,21 @@ import { catalogRoute, filtersRoute, readCatalogSelection, selectFoods, type Cat
 import { colors, layout, spacing } from '@/theme';
 import { usesMockCatalog } from '@/config/catalogSource';
 import { AwsCatalog } from '@/components/catalog/AwsCatalog';
+import { catalogSearch, catalogSearchMax, fieldIssue } from '@/utils/apiValidation';
 
 // Tipo de componente estable: cambios de query no desmontan input/encabezado.
 export function SearchHeader({ query, onQueryChange, onCategory }: {
   query: string; onQueryChange: (query: string) => void; onCategory: (id: string) => void;
 }) {
+  const [invalidQuery, setInvalidQuery] = React.useState<string>();
   return (
     <View style={styles.header}>
-      <AppInput label="Buscar alimentos" leftIcon="search-outline" placeholder="Buscar alimentos" value={query}
-        onChangeText={onQueryChange} autoCapitalize="none" autoCorrect={false} />
+      <AppInput label="Buscar alimentos" leftIcon="search-outline" placeholder="Buscar alimentos" value={invalidQuery ?? query}
+        maxLength={catalogSearchMax + 1} error={fieldIssue(() => catalogSearch(invalidQuery ?? query))}
+        onChangeText={(value) => {
+          if (fieldIssue(() => catalogSearch(value))) { setInvalidQuery(value); return; }
+          setInvalidQuery(undefined); onQueryChange(value);
+        }} autoCapitalize="none" autoCorrect={false} />
       <AppText variant="subtitle">Explora por categoría</AppText>
       <View style={styles.chips}>
         {mockCategories.map((category) => <FilterChip key={category.id} label={category.name} onPress={() => onCategory(category.id)} />)}

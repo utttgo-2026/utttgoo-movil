@@ -32,7 +32,7 @@ export const deviceTokenService = {
     const response = await httpClient.request('/api/v1/notifications/device-tokens', {
       method: 'POST', token: bearerToken(jwt), body: { token, installationId, platform: 'android', appVersion }, expectedStatuses: [200, 201],
     });
-    return decode(response.data, installationId);
+    return { ...decode(response.data, installationId), httpStatus: response.status };
   },
   remove(deviceTokenId: string, jwt: string) {
     if (!/^[a-f\d]{24}$/i.test(deviceTokenId)) throw new ApiError('validation', 'No se pudo preparar la desvinculación del dispositivo.');

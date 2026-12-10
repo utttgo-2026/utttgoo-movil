@@ -87,4 +87,31 @@ describe('Persistencia segura (SecureStore simulado)', () => {
     await sessionStorage.retireMatching!('digest:synthetic.b', digest);
     expect(await sessionStorage.read()).toBeNull();
   });
+
+  test('la invalidación por bearer sólo elimina la sesión y no toca otros slots', async () => {
+    const keys = new Map([['uttgo.aws.jwt', 'fixture-b'], ['deletion-journal-fixture', 'pending'], ['device-journal-fixture', 'pending']]);
+    secure.getItemAsync.mockImplementation(async (key) => keys.get(key) ?? null);
+    secure.setItemAsync.mockImplementation(async (key, value) => { keys.set(key, value); });
+    secure.deleteItemAsync.mockImplementation(async (key) => { keys.delete(key); });
+    await sessionStorage.retireIfCurrent!('fixture-a');
+    expect(await sessionStorage.read()).toBe('fixture-b');
+    await sessionStorage.retireIfCurrent!('fixture-b');
+    expect([...keys]).toEqual([['deletion-journal-fixture', 'pending'], ['device-journal-fixture', 'pending']]);
+  });
+
+  test('separa orígenes y un retiro tardío de A no borra la pareja de B ni el diario', async () => {
+    const keys = new Map([['deletion-journal-fixture', 'pending']]);
+    secure.getItemAsync.mockImplementation(async (key) => keys.get(key) ?? null);
+    secure.setItemAsync.mockImplementation(async (key, value) => { keys.set(key, value); });
+    secure.deleteItemAsync.mockImplementation(async (key) => { keys.delete(key); });
+    const first = { accountId: 'a', origin: 'https://fixture-a.test', accessToken: 'fixture.access.a', refreshToken: 'fixture.refresh.a',
+      lineage: 'lineage-a', sessionId: 'session-a', expiresAt: Date.now() + 10000 };
+    const second = { ...first, accountId: 'b', origin: 'https://fixture-b.test', lineage: 'lineage-b' };
+    await sessionStorage.saveSession!(first, () => {});
+    await expect(sessionStorage.readSession!(second.origin)).resolves.toBeNull();
+    await sessionStorage.saveSession!(second, () => {});
+    await sessionStorage.retireSession!(first.origin, first.lineage);
+    await expect(sessionStorage.readSession!(second.origin)).resolves.toEqual({ accessToken: second.accessToken, credentials: second });
+    expect(keys.get('deletion-journal-fixture')).toBe('pending');
+  });
 });

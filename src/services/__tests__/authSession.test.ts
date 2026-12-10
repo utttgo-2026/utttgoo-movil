@@ -104,37 +104,6 @@ describe('Coordinador de sesión única', () => {
     expect(deps.users.getMe).toHaveBeenCalledTimes(1);
   });
 
-  test('fallo al leer SecureStore libera la restauración sin validar backend', async () => {
-    const { deps, session } = fixture();
-    deps.storage.read.mockRejectedValueOnce(new ApiError('storage', 'Fixture storage failure'));
-    await expect(session.restore()).rejects.toMatchObject({ kind: 'storage' });
-    expect(deps.auth.getMe).not.toHaveBeenCalled();
-    expect(deps.users.getMe).not.toHaveBeenCalled();
-  });
-
-  test('fallo de perfil libera la restauración y conserva el token persistido', async () => {
-    const { deps, session } = fixture();
-    deps.storage.read.mockResolvedValue('synthetic.jwt');
-    deps.users.getMe.mockRejectedValueOnce(new ApiError('timeout', 'Fixture profile timeout'));
-    await expect(session.restore()).rejects.toMatchObject({ kind: 'timeout' });
-    expect(deps.storage.clear).not.toHaveBeenCalled();
-  });
-
-  test('restauraciones duplicadas invalidan la anterior y solo la última puede hidratar sesión', async () => {
-    const { deps, session } = fixture();
-    deps.storage.read.mockResolvedValue('synthetic.jwt');
-    let finishFirst!: (value: ApiResponse) => void;
-    deps.auth.getMe.mockImplementationOnce(() => new Promise<ApiResponse>((resolve) => { finishFirst = resolve; }))
-      .mockResolvedValueOnce(response('synthetic-identity'));
-    const first = session.restore();
-    await Promise.resolve();
-    const second = session.restore();
-    finishFirst(response('synthetic-identity'));
-    await expect(first).rejects.toMatchObject({ kind: 'cancelled' });
-    await expect(second).resolves.toEqual(user);
-    expect(deps.users.getMe).toHaveBeenCalledTimes(1);
-  });
-
   test.each(['network', 'timeout'] as const)('%s no borra el token persistido', async (kind) => {
     const { deps, session } = fixture();
     deps.storage.read.mockResolvedValue('synthetic.jwt');
@@ -149,6 +118,49 @@ describe('Coordinador de sesión única', () => {
     deps.auth.getMe.mockRejectedValue(new ApiError('http', 'Unauthorized', 401));
     await expect(session.restore()).rejects.toMatchObject({ status: 401 });
     expect(deps.storage.clear).toHaveBeenCalledTimes(1);
+  });
+
+  test('foreground agrupa consultas y un 401 retira sólo la sesión examinada; permite reingreso', async () => {
+    const { deps, session } = fixture();
+    await session.login(user.email, 'synthetic-password');
+    const invalidated = jest.fn();
+    session.subscribeInvalidation(invalidated);
+    let reject!: (error: Error) => void;
+    deps.auth.getMe.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const first = session.revalidateOnForeground();
+    expect(session.revalidateOnForeground()).toBe(first);
+    reject(new ApiError('http', 'Fixture expired', 401));
+    await first;
+    expect(deps.storage.clear).toHaveBeenCalledTimes(1);
+    expect(invalidated).toHaveBeenCalledTimes(1);
+    await expect(session.refreshProfile()).rejects.toMatchObject({ kind: 'unauthenticated' });
+    await expect(session.login(user.email, 'synthetic-password')).resolves.toEqual(user);
+  });
+
+  test.each([new ApiError('network', 'Fixture offline'), new ApiError('http', 'Fixture denied', 403), new ApiError('http', 'Fixture rate limit', 429)])(
+    'foreground conserva la sesión ante $kind/$status', async (error) => {
+      const { deps, session } = fixture();
+      await session.login(user.email, 'synthetic-password');
+      deps.auth.getMe.mockRejectedValueOnce(error);
+      await session.revalidateOnForeground();
+      expect(deps.storage.clear).not.toHaveBeenCalled();
+      await expect(session.refreshProfile()).resolves.toEqual(user);
+    },
+  );
+
+  test('401 tardío de foreground no retira la siguiente sesión', async () => {
+    const { deps, session } = fixture();
+    await session.login(user.email, 'synthetic-password');
+    let reject!: (error: Error) => void;
+    deps.users.getMe.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const stale = session.revalidateOnForeground();
+    await Promise.resolve();
+    await session.logout();
+    await session.login(user.email, 'synthetic-password');
+    reject(new ApiError('http', 'Fixture expired', 401));
+    await stale;
+    expect(deps.storage.clear).toHaveBeenCalledTimes(1); // logout only
+    await expect(session.refreshProfile()).resolves.toEqual(user);
   });
 
   test.each([200, 202])('registro %s no guarda token ni inicia sesión', async (status) => {

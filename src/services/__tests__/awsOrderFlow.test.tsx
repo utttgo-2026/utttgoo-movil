@@ -34,7 +34,7 @@ describe('UI pedido AWS y medios reales', () => {
     mockUpdateNotes.mockReturnValue({ success: false, error: 'Máximo 250 caracteres fixture' });
     await fireEvent.changeText(view.getByLabelText('Notas para el vendedor'), 'x'.repeat(251));
     expect(view.getByRole('button', { name: 'Continuar' })).toBeDisabled();
-    expect(view.getByText('Máximo 250 caracteres fixture')).toBeTruthy(); expect(mockSubmit).not.toHaveBeenCalled();
+    expect(view.getByText(/Las notas deben ser texto de máximo 250 caracteres/)).toBeTruthy(); expect(mockSubmit).not.toHaveBeenCalled();
   });
   test('confirmación muestra notas conservadas en preparación', async () => {
     mockAuth.orderPreparation.notes = 'Sin cebolla';

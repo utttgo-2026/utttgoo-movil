@@ -5,7 +5,7 @@ import {
   Poppins_700Bold,
   useFonts,
 } from '@expo-google-fonts/poppins';
-import { Stack, usePathname, useRootNavigationState, useRouter } from 'expo-router';
+import { Stack, useNavigationContainerRef, usePathname, useRootNavigationState, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
@@ -16,7 +16,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { AccountDeletionStatus } from '@/components/account/AccountDeletionStatus';
 import { OrderPushCoordinator } from '@/components/push/OrderPushCoordinator';
-import { CartProvider } from '@/context/CartContext';
+import { CartProvider, useCart } from '@/context/CartContext';
 import { NavigationDiagnostics } from '@/components/navigation/NavigationDiagnostics';
 import { colors } from '@/theme';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -57,10 +57,12 @@ export default function RootLayout() {
 }
 
 function AppRoutes({ reduced }: { reduced: boolean }) {
-  const { deletionView, deletionRestricted, dismissDeletionReceipt, leaveDeletionTracking } = useAuth();
+  const { deletionView, deletionRestricted, dismissDeletionReceipt, leaveDeletionTracking, invalidationRevision, user } = useAuth();
   const [openLogin, setOpenLogin] = useState(false);
+  const [handledInvalidation, setHandledInvalidation] = useState(0);
   const completed = deletionView?.kind === 'Completed';
   return <CartProvider key={completed ? 'closed' : 'active'}>
+    <ClearAccountCart account={user?.id} />
     <StatusBar style="dark" />
     {!deletionRestricted && !completed ? <OrderPushCoordinator /> : null}
     {deletionRestricted || completed ? <AccountDeletionStatus onCloseCompleted={() => { setOpenLogin(true); dismissDeletionReceipt(); }}
@@ -69,8 +71,32 @@ function AppRoutes({ reduced }: { reduced: boolean }) {
       <Stack screenOptions={({ route }) => ({ ...stackMotionOptions(reduced, route.name), headerShown: false,
         contentStyle: { backgroundColor: colors.background } })} />
       {openLogin ? <OpenLoginAfterClosure onArrival={() => setOpenLogin(false)} /> : null}
+      {handledInvalidation < invalidationRevision ? <ResetAfterInvalidation onReset={() => setHandledInvalidation(invalidationRevision)} /> : null}
     </>}
   </CartProvider>;
+}
+
+function ClearAccountCart({ account }: { account?: string }) {
+  const { clearCart } = useCart();
+  const previous = useRef(account);
+  useEffect(() => {
+    if (previous.current !== undefined && previous.current !== account) clearCart();
+    previous.current = account;
+  }, [account, clearCart]);
+  return null;
+}
+
+function ResetAfterInvalidation({ onReset }: { onReset: () => void }) {
+  const navigation = useNavigationContainerRef();
+  const root = useRootNavigationState();
+  const dispatched = useRef(false);
+  useEffect(() => {
+    if (!root?.routeNames.includes('(auth)/login') || dispatched.current || !navigation.isReady()) return;
+    dispatched.current = true;
+    onReset();
+    navigation.dispatch({ type: 'RESET', target: root.key, payload: { index: 0, routes: [{ name: '(auth)/login' }] } });
+  }, [navigation, root, onReset]);
+  return null;
 }
 
 function OpenLoginAfterClosure({ onArrival }: { onArrival: () => void }) {

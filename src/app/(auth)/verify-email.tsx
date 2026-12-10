@@ -9,6 +9,7 @@ import { emailConfirmation } from '@/services/emailConfirmation';
 import { pendingRegistration } from '@/services/pendingRegistration';
 import { supabaseConfigurationMessage } from '@/services/supabase/config';
 import { VerificationError, verificationError } from '@/services/supabase/verificationErrors';
+import { validOtp } from '@/utils/apiValidation';
 
 export default function VerifyEmailScreen() {
   const flow = usePendingRegistration();
@@ -33,7 +34,7 @@ function VerificationForm({ pending, resendSeconds, blockedSeconds }: ReturnType
     if (submitting.current || unavailable || blockedSeconds > 0 || (action === 'resend' && resendSeconds > 0)) return;
     setError(undefined);
     setNotice(undefined);
-    if (action === 'verify' && !/^[0-9]{6}$/.test(token)) {
+    if (action === 'verify' && !validOtp(token)) {
       setError(new VerificationError('invalid_code').message);
       return;
     }
@@ -51,7 +52,6 @@ function VerificationForm({ pending, resendSeconds, blockedSeconds }: ReturnType
       if (mounted.current) setError(verificationError(cause).message);
     } finally {
       if (mounted.current) {
-        if (action === 'verify') setToken('');
         setOperation(null);
       }
       submitting.current = false;
@@ -115,11 +115,11 @@ function VerificationForm({ pending, resendSeconds, blockedSeconds }: ReturnType
               underlineColorAndroid="transparent"
               caretHidden
               onChangeText={(value) => {
-                const digits = value.replace(/[\s-]/g, '');
-                if (!/^[0-9]{0,6}$/.test(digits)) {
+                const digits = value.replace(/[ -]/g, '');
+                if (digits.length > 6 || /[^0-9]/.test(digits)) {
                   setToken(''); setError(new VerificationError('invalid_code').message); return;
                 }
-                setToken(digits); setError(undefined);
+                setToken(digits); setError(digits && !validOtp(digits) ? new VerificationError('invalid_code').message : undefined);
               }}
               />
             </View>
@@ -130,7 +130,7 @@ function VerificationForm({ pending, resendSeconds, blockedSeconds }: ReturnType
               variant="primary"
               onPress={pending?.verified ? continueToLogin : () => { void perform('verify'); }}
               loading={operation === 'verify'}
-              disabled={pending?.verified ? busy : unavailable || blockedSeconds > 0}
+              disabled={pending?.verified ? busy : unavailable || blockedSeconds > 0 || token.length !== 6}
               style={styles.verifyButton}
             />
           </Surface>

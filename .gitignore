@@ -6,8 +6,6 @@ node_modules/
 # Expo
 .expo/
 dist/
-coverage/
-expo-export.log
 web-build/
 expo-env.d.ts
 
@@ -15,6 +13,9 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+*.aab
+*.apk
 *.p8
 *.p12
 *.key
@@ -33,9 +34,14 @@ yarn-error.*
 *.pem
 
 # local env files
-.env
-.env*.local
-.env
+.env*
+!.env.example
+
+# Signing and credentials (never track)
+signing.dpapi
+android/keystores/
+credentials.json
+credentials/
 
 # test artifacts
 coverage/
@@ -47,16 +53,14 @@ example
 
 # generated native folders
 /ios
-/android
-
-# Build artifacts and credentials
-*.apk
-*.aab
-*.keystore
-
 # Historical local-only deletion pilot files; never stage with the general release.
 /account-deletion-expo-go.local.json
 /docs/ELIMINACION_EXPO_GO_PILOTO.md
 /docs/ELIMINACION_ANDROID_LOCAL.md
 /scripts/check-account-deletion-local.cjs
-/google-services.json
+google-services.json
+**/key.properties
+**/keystore.properties
+**/*service-account*.json
+**/*firebase-adminsdk*.json
+*.log

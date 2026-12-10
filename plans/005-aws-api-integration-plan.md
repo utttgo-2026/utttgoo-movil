@@ -1,5 +1,11 @@
 # Plan 005 — AWS-API-INTEGRATION
 
+Para la prueba personal en Android, redirigir al Login una vez restaurada la sesión anónima en Release y verificar la inclusión del bundle en la APK. Mantener los diagnósticos de Metro fuera del flujo Release.
+
+Para UI-005 y UI-025: retirar controles de recuperación sin efecto y filas decorativas; conectar Avisos con la pestaña existente y conservar el recorrido de cuenta. Usar un único destino público `/privacy-notice` con regreso por historial y `/welcome` como fallback sin historial.
+
+Validación y sesión: reutilizar validadores desde el formulario hasta el transporte, conservar borradores no sensibles, y añadir consulta no destructiva de `/auth/me` y `/users/me` en foreground. Usar la generación de `AuthSession` para descartar resultados obsoletos; aplicar el reinicio de navegación sólo ante invalidación acreditada. Ver [matriz y contrato pendiente](../docs/HARDENING_FORMULARIOS_SESION.md).
+
 ### Perfil y cierre de cuenta
 
 La migración v1 es aditiva y tolera cortes: SecureStore global permanece, el slot por cuenta se verifica antes de usarlo y un marcador reconciliado impide reactivar el registro antiguo. El puntero de seguimiento se vincula a la huella del JWT previo; una sesión B validada selecciona exclusivamente el slot B y no recibe el estado de A.
@@ -140,6 +146,7 @@ El usuario solicita commit/push a HRDCORE y autoriza expresamente corregir el bl
 
 ## 14. Registro→login / DevSecOps / Play
 Reutilizar el hint en memoria para un acuse pending (no verified), dirigir Beta al login sin contraseña; mantener OTP por banderafalse y acceso opcional existente. Validar nombre/correo/tipos/longitudes en UI y authService, sin recortar contraseña ni inventar política Supabase. Errores429 genéricos y límites backend documentados. Reparar test omitido de duplicación usando eventos no bloqueantes: RNTL14 espera promesas retornadas por handlers, no aumentar timeout ni eliminar pruebas. Auditar npm y valores Android nativos/Play sin generar builds; revisar diff completo y secretos antes de commit local autorizado del trabajo005 acumulado. Mantener pruebas físicas/backend pendientes.
+
 ## Dependencia007 — capacidades vendedor acotadas
 Se autoriza reutilizar la sesión actual para requestActivation/getMe de sellerService sin exponer JWT en Context ni reconstruir auth. Solo status HTTP/códigos sanitizados salen de la capa, cuerpos desconocidos permanecen desconocidos. No cambiar contratos de roles005, SecureStore, restauración/login/OTP. Una respuesta de vendedor no cambia user.role. Especificación y evidencia funcional en007.
 

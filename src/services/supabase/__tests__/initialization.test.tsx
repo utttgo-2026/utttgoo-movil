@@ -83,7 +83,7 @@ describe(`Inicialización sin red (${localConfiguration ? 'entorno Expo local' :
     const view = await render(<VerifyEmail />);
     expect(view.queryByText(/La verificación no está disponible/) === null).toBe(true);
     expect(view.getByLabelText('Código OTP de seis dígitos').props.editable === true).toBe(true);
-    expect(view.getByRole('button', { name: 'Verificar correo' }).props.accessibilityState.disabled === false).toBe(true);
+    expect(view.getByRole('button', { name: 'Verificar correo' }).props.accessibilityState.disabled).toBe(true);
     // Initial resend wait is a normal guard, not an incomplete configuration.
     expect(view.getByRole('button', { name: 'Reenviar código (60 s)' }).props.accessibilityState.disabled === true).toBe(true);
     await act(async () => { jest.advanceTimersByTime(60000); });

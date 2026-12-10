@@ -12,6 +12,13 @@ describe('Contrato confirmado del login AWS', () => {
     expect(sessionContract.decodeLogin(valid)).toBe(valid.accessToken);
   });
 
+  test('PR #80 admite sessionId opaco y no conserva tokens de renovación ajenos al DTO', () => {
+    const decoded = decodeAwsLoginResponse({ ...valid, sessionId: 'session-fixture-a', refreshToken: 'discarded' });
+    expect(decoded).toEqual({ ...valid, sessionId: 'session-fixture-a' });
+    expect(decodeAwsLoginResponse({ ...valid, sessionId: null })).toEqual(valid);
+    for (const sessionId of [3, '', 'id con espacios', 'id\u0000']) expect(() => decodeAwsLoginResponse({ ...valid, sessionId })).toThrow();
+  });
+
   test('User mínimo no inventa nombre/perfil ni usa el sub de Supabase como id MongoDB', () => {
     expect(sessionContract.decodeLoginUser?.(valid, ' Fixture@UTTT.EDU.MX ')).toEqual({
       id: 'synthetic-mongo-id', role: 'buyer', fullName: '', email: 'fixture@uttt.edu.mx',

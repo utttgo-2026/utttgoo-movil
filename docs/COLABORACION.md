@@ -1,5 +1,7 @@
 # Trabajar en UTTT-Go V1.2 desde casa
 
+> **Entrega actual:** usa [PLAY_STORE.md](PLAY_STORE.md) para clonar este repositorio privado y usar el proyecto Android nativo. Esta guía conserva el flujo histórico de `V1.2` en Expo Go y su URL original; no sirven para reconstruir la entrega actual ni probar FCM.
+
 Esta guía permite clonar el cliente móvil, instalar las versiones del lock y abrirlo en Expo Go. Cada computadora ejecuta Metro y se conecta al backend AWS HTTPS compartido. Tu teléfono utiliza el Metro de tu propia computadora.
 
 ## 1. Preparar el equipo

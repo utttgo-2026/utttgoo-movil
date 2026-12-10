@@ -1,8 +1,45 @@
 import { ApiError } from '@/services/api/errors';
 import type { AdminUsersQuery, SellerActivationRequest, SellerPatch, UserPatch } from '@/types/api';
 
+export const formLimits = { email: 254, personalName: 100, businessName: 100, businessDescription: 500, personalPhone: 16, businessPhone: 32 } as const;
+export const catalogSearchMax = 100;
+export const orderNotesMax = 250;
+export const validOtp = (value: unknown): value is string => typeof value === 'string' && value.length === 6 && !/[^0-9]/.test(value);
+
+export function catalogSearch(value: string): string {
+  return value === '' ? '' : boundedText(value, 0, catalogSearchMax, 'Búsqueda');
+}
+
+export function filterPrice(value: string): number | undefined {
+  const text = value.trim();
+  if (!hasTextControls(value) && !text) return undefined;
+  const number = Number(text.replace(',', '.'));
+  if (hasTextControls(value) || !/^\d+(?:[.,]\d+)?$/.test(text) || !Number.isFinite(number) || number > 7.922816251426433e28) {
+    throw new ApiError('validation', 'Ingresa un precio máximo decimal no negativo.');
+  }
+  return number;
+}
+
+export function fieldIssue(validate: () => unknown): string | undefined {
+  try { validate(); } catch (error) {
+    if (error instanceof ApiError && error.kind === 'validation') return error.message;
+    throw error;
+  }
+}
+
+export function hasTextControls(value: string, multiline = false): boolean {
+  return /[\p{Cc}\p{Cf}\p{Cs}]/u.test(multiline ? value.replace(/[\t\r\n]/g, '') : value);
+}
+
+export function boundedText(value: unknown, min: number, max: number, label: string, multiline = false): string {
+  if (typeof value !== 'string' || value.length > max || hasTextControls(value, multiline) || value.trim().length < min) {
+    throw new ApiError('validation', `${label}: usa de ${min} a ${max} caracteres, sin caracteres de control.`);
+  }
+  return value.trim();
+}
+
 export function institutionalEmail(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 254 || /[\u0000-\u001f\u007f]/.test(value)) {
+  if (typeof value !== 'string' || value.length > formLimits.email || hasTextControls(value)) {
     throw new ApiError('validation', 'Utiliza un correo institucional válido @uttt.edu.mx (máximo 254 caracteres).');
   }
   const email = value.trim().toLowerCase();
@@ -32,13 +69,26 @@ export function requiredText(value: unknown): string {
 }
 
 export function requirePassword(value: unknown): string {
-  // Longitudes/política pendientes del backend. No modificar una contraseña mediante trim.
-  if (typeof value !== 'string' || !value.trim()) {
+  // No transformar ni recortar credenciales; el proveedor decide la política efectiva.
+  if (typeof value !== 'string' || value.length === 0) {
     throw new ApiError('validation', 'Ingresa tu contraseña.');
   }
   if (value.length > 4096) throw new ApiError('validation', 'La contraseña supera el límite de 4096 caracteres de la solicitud.');
   return value;
 }
+
+export const profileName = (value: unknown) => boundedText(value, 1, formLimits.personalName, 'Nombre completo');
+export function profilePhone(value: unknown): string {
+  const phone = boundedText(value, 10, formLimits.personalPhone, 'Teléfono personal');
+  if (!/^\+?[0-9]{10,15}$/.test(phone)) throw new ApiError('validation', 'Ingresa un teléfono de 10 a 15 dígitos, con + opcional y sin espacios.');
+  return phone;
+}
+
+export const businessFields = {
+  storeName: (value: unknown) => boundedText(value, 1, formLimits.businessName, 'Nombre del negocio'),
+  description: (value: unknown) => boundedText(value, 1, formLimits.businessDescription, 'Descripción', true),
+  phone: (value: unknown) => boundedText(value, 3, formLimits.businessPhone, 'Teléfono de contacto'),
+};
 
 export function assertAllowedFields(value: object, allowed: readonly string[]): void {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
@@ -51,12 +101,10 @@ export function userPatchBody(patch: UserPatch): { [key: string]: string } {
   assertAllowedFields(patch, ['displayName', 'phone']);
   const body: { [key: string]: string } = {};
   if (patch.displayName !== undefined) {
-    body.displayName = requiredText(patch.displayName);
-    if (body.displayName.length > 100) throw new ApiError('validation', 'El nombre admite hasta 100 caracteres.');
+    body.displayName = profileName(patch.displayName);
   }
   if (patch.phone !== undefined) {
-    body.phone = requiredText(patch.phone);
-    if (!/^\+?[0-9]{10,15}$/.test(body.phone)) throw new ApiError('validation', 'Ingresa un teléfono de 10 a 15 dígitos, con + opcional y sin espacios.');
+    body.phone = profilePhone(patch.phone);
   }
   if (!Object.keys(body).length) throw new ApiError('validation', 'Indica al menos un campo para actualizar.');
   return body;
@@ -67,19 +115,14 @@ export function sellerBody(patch: SellerPatch, required = false): { [key: string
   assertAllowedFields(patch, fields);
   const body: { [key: string]: string } = {};
   for (const field of fields) {
-    if (required || patch[field] !== undefined) body[field] = requiredText(patch[field]);
+    if (required || patch[field] !== undefined) body[field] = businessFields[field](patch[field]);
   }
   if (!Object.keys(body).length) throw new ApiError('validation', 'Indica al menos un campo para actualizar.');
   return body;
 }
 
 export function sellerProfilePatchBody(patch: SellerPatch) {
-  const body = sellerBody(patch);
-  if ((body.storeName?.length ?? 0) > 100 || (body.description?.length ?? 0) > 500 ||
-      (body.phone !== undefined && (body.phone.length < 3 || body.phone.length > 32))) {
-    throw new ApiError('validation', 'Revisa los límites: nombre hasta 100, descripción hasta 500 y teléfono de 3 a 32 caracteres.');
-  }
-  return body;
+  return sellerBody(patch);
 }
 
 export function adminUsersQuery(query: AdminUsersQuery): Record<string, number> {

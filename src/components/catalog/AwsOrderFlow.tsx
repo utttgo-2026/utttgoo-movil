@@ -4,6 +4,8 @@ import { Alert, RefreshControl, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppButton, AppHeader, AppInput, AppText, Badge, Screen, Surface } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
+import { reviewsAvailable } from '@/config/reviews';
+import { validReviewId, reviewReady } from '@/services/api/reviewService';
 import { formatCurrency } from '@/utils/format';
 import { colors, radii, spacing } from '@/theme';
 import { MotionFeedback } from '@/components/ui/MotionFeedback';
@@ -15,11 +17,15 @@ import { RefreshingProductImage } from './RefreshingProductImage';
 import { useOrderDetails, useOrderList } from '@/hooks/useOrderViews';
 import { orderBadgeTone, orderDate, orderReference, orderStatusLabels, orderUserMessage } from '@/utils/orderPresentation';
 import { DeliveryScanner } from '@/components/seller/DeliveryScanner';
+import { OrderPushSettings } from '@/components/push/OrderPushSettings';
+import { orderNotes } from '@/services/api/orderService';
+import { fieldIssue, orderNotesMax } from '@/utils/apiValidation';
 
 export function AwsOrderReview({ confirm = false }: { confirm?: boolean }) {
   const router = useRouter();
   const { orderPreparation, submitOrder, updateOrderNotes } = useAuth();
   const [notes, setNotes] = useState(orderPreparation?.notes ?? '');
+  const notesIssue = fieldIssue(() => orderNotes(notes));
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
   const completed = useRef(false);
@@ -59,15 +65,16 @@ export function AwsOrderReview({ confirm = false }: { confirm?: boolean }) {
         <AppText variant="caption">Pago al recibir el pedido. No se realiza un cobro desde la aplicación.</AppText>
       </Surface> : null}
       {product ? confirm ? <AppText>Notas: {orderPreparation?.notes || 'Sin notas'}</AppText> : <>
-        <AppInput label="Notas para el vendedor (opcional)" accessibilityLabel="Notas para el vendedor" multiline editable={!busy} value={notes} onChangeText={(value) => {
-          setNotes(value); const result = updateOrderNotes(value); setError(result.success ? undefined : orderUserMessage(result.error ?? 'Revisa las notas.'));
-        }} /><AppText variant="caption">{notes.length}/250 caracteres</AppText>
+        <AppInput label="Notas para el vendedor (opcional)" accessibilityLabel="Notas para el vendedor" multiline editable={!busy} value={notes} maxLength={orderNotesMax + 1} error={notesIssue} onChangeText={(value) => {
+          setNotes(value); setError(undefined);
+          if (!fieldIssue(() => orderNotes(value))) updateOrderNotes(value);
+        }} /><AppText variant="caption">{notes.length}/{orderNotesMax} caracteres</AppText>
       </> : null}
       {error ? <AppText accessibilityRole="alert" color={colors.danger}>{error}</AppText> : null}
       {uncertain ? <><AppText variant="caption">La compra no se enviará otra vez automáticamente. Si no puedes identificarla en tus pedidos, contacta a soporte.</AppText>
         <AppButton label="Revisar mis pedidos" variant="outline" onPress={() => router.dismissTo('/buyer/orders')} /></> : null}
       {busy ? <AppText accessibilityLiveRegion="polite">Realizando pedido…</AppText> : null}
-      <AppButton label={confirm ? 'Confirmar pedido' : 'Continuar'} loading={busy} disabled={!product || uncertain || (!confirm && notes.length > 250)} onPress={() => {
+      <AppButton label={confirm ? 'Confirmar pedido' : 'Continuar'} loading={busy} disabled={!product || uncertain || (!confirm && !!notesIssue)} onPress={() => {
         if (confirm) void submit(); else { const response = updateOrderNotes(notes); if (response.success) router.navigate('/buyer/confirm-order'); else setError(orderUserMessage(response.error ?? 'Revisa las notas.')); }
       }} />
       {confirm && product ? <AppButton label="Modificar pedido" variant="outline" disabled={busy || uncertain} onPress={() => router.dismissTo('/buyer/order-data')} /> : null}
@@ -116,11 +123,12 @@ const sellerFilters: { label: string; status?: OrderStatus }[] = [
 ];
 function OrdersList({ seller = false }: { seller?: boolean }) {
   const [filter, setFilter] = useState<OrderStatus>();
-  const list = useOrderList(seller, filter), router = useRouter(), { lastOrder } = useAuth();
+  const list = useOrderList(seller, filter), router = useRouter(), { user, lastOrder, orderPushStatus, enableOrderPush } = useAuth();
   const items = list.data?.items.filter((item, index, all) => all.findIndex((other) => other.orderId === item.orderId) === index) ?? [];
   const missingRecent = !seller && list.data?.page === 1 && lastOrder && !items.some((item) => item.orderId === lastOrder.orderId);
   return <Screen scroll constrained refreshControl={<RefreshControl testID="orders-refresh" refreshing={list.busy} onRefresh={() => void list.load(1)} />} header={<AppHeader title={seller ? 'Pedidos recibidos' : 'Mis pedidos'} showBack={seller} backFallback={seller ? '/seller' : '/buyer'} />}>
     <View style={{ gap: spacing.md, paddingVertical: spacing.lg }}>
+      {seller ? <OrderPushSettings status={orderPushStatus} enable={enableOrderPush} /> : null}
       {seller ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
         {sellerFilters.map(({ label, status }) => <FilterChip key={label} label={label} selected={filter === status} onPress={() => setFilter(status)} />)}
       </View> : null}
@@ -134,6 +142,8 @@ function OrdersList({ seller = false }: { seller?: boolean }) {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, justifyContent: 'space-between' }}><AppText variant="bodyStrong">Pedido {orderReference(order.orderId)}</AppText><Badge label={orderStatusLabels[order.status]} tone={orderBadgeTone(order.status)} /></View>
         <AppText>{order.productName} × {order.quantity}</AppText><AppText variant="caption" color={colors.textMuted}>{orderDate(order.createdAt)}</AppText>
         <AppText variant="subtitle" color={colors.primary}>{formatCurrency(order.totalAmount)} MXN</AppText>
+        {!seller && reviewsAvailable() && order.buyerId === user?.id && order.status === 'Delivered' && order.hasReview === true ? <Badge label="Pedido calificado" tone="success" /> : null}
+        {!seller && reviewsAvailable() && reviewReady(order, user?.id) && validReviewId(order.orderId) ? <AppButton label="Calificar pedido" size="md" variant="outline" onPress={() => router.push({ pathname: '/buyer/rate-order', params: { orderId: order.orderId } })} /> : null}
         <AppButton label={seller ? 'Revisar pedido' : 'Ver seguimiento'} size="md" variant="outline" onPress={() => router.navigate({ pathname: seller ? '/seller/order-detail' : '/buyer/order-tracking', params: { orderId: order.orderId } })} />
       </Surface>)}
       {list.data && !items.length ? <AppText>{list.data.totalCount === 0 ? seller ? filter ? 'No hay pedidos en este estado.' : 'Aún no recibes pedidos.' : 'No tienes pedidos.' : 'No hay pedidos en esta página.'}</AppText> : null}
@@ -161,6 +171,7 @@ function OrderTimeline({ order }: { order: OrderPr27 }) {
 }
 
 export function AwsBuyerTracking() {
+  const { user } = useAuth();
   const { orderId } = useLocalSearchParams<{ orderId?: string }>(), router = useRouter();
   const details = useOrderDetails(typeof orderId === 'string' ? orderId : undefined);
   return <Screen scroll constrained refreshControl={<RefreshControl refreshing={details.busy} onRefresh={details.refresh} />} header={<AppHeader title={details.order ? `Pedido ${orderReference(details.order.orderId)}` : 'Seguimiento de pedido'} backFallback="/buyer/orders" />}>
@@ -170,6 +181,8 @@ export function AwsBuyerTracking() {
       {details.order ? <>
         <Surface backgroundColor={colors.infoSoft} style={{ gap: spacing.xs }}><AppText variant="caption">ESTADO ACTUAL</AppText><AppText variant="subtitle">{orderStatusLabels[details.order.status]}</AppText></Surface>
         <OrderTimeline order={details.order} /><OrderDetailsCard order={details.order} />
+        {reviewsAvailable() && details.order.buyerId === user?.id && details.order.status === 'Delivered' && details.order.hasReview === true ? <Badge label="Pedido calificado" tone="success" /> : null}
+        {reviewsAvailable() && reviewReady(details.order, user?.id) && validReviewId(orderId) ? <AppButton label="Calificar pedido" variant="outline" onPress={() => router.push({ pathname: '/buyer/rate-order', params: { orderId } })} /> : null}
         <DeliveryQrCard order={details.order} active={details.active} onRefresh={details.refresh} />
         {details.order.status === 'Pending' ? <AppButton label="Cancelar pedido" variant="outline" disabled={details.busy} onPress={() => router.navigate({ pathname: '/buyer/cancel-order', params: { orderId: details.order!.orderId } })} /> : !['Delivered', 'Rejected', 'CancelledByBuyer'].includes(details.order.status) ? <AppText variant="caption">La cancelación solo está disponible mientras el pedido está pendiente.</AppText> : null}
       </> : null}

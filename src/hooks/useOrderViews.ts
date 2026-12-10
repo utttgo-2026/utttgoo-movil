@@ -14,7 +14,7 @@ export function useForeground() {
 export function useOrderList(seller = false, filter?: OrderStatus) {
   const auth = useAuth(), foreground = useForeground();
   const request = seller ? auth.listSellerOrders : auth.listBuyerOrders;
-  const key = JSON.stringify([auth.user?.id, auth.status, seller, filter]);
+  const key = JSON.stringify([auth.user?.id, auth.productPhotoSessionRevision, auth.status, seller, filter]);
   const sequence = useRef(0);
   const pending = useRef<{ page: number; epoch: number }>(undefined);
   const [snapshot, setSnapshot] = useState<{ key: string; data?: ApiPage<OrderSummaryPr27>; error?: string }>();
@@ -42,7 +42,7 @@ export function useOrderList(seller = false, filter?: OrderStatus) {
 export function useOrderDetails(id: string | undefined, seller = false, poll = true) {
   const auth = useAuth(), foreground = useForeground();
   const request = seller ? auth.sellerOrder : auth.buyerOrder;
-  const key = JSON.stringify([id, seller, auth.user?.id, auth.status]);
+  const key = JSON.stringify([id, seller, auth.user?.id, auth.productPhotoSessionRevision, auth.status]);
   const [revision, setRevision] = useState(0);
   const [focused, setFocused] = useState(false);
   const [snapshot, setSnapshot] = useState<{ key: string; order?: OrderPr27; error?: string; checkedAt: number }>();
@@ -72,7 +72,7 @@ export function useOrderDetails(id: string | undefined, seller = false, poll = t
             setFresh(false);
           } else {
             const { data } = result;
-            const order = known && known.version === data.version && known.status === data.status && known.updatedAt === data.updatedAt ? known : data;
+            const order = known && known.version === data.version && known.status === data.status && known.updatedAt === data.updatedAt && known.hasReview === data.hasReview ? known : data;
             latest.current = { key, order };
             if (['Delivered', 'Rejected', 'CancelledByBuyer'].includes(order.status)) terminal.current = key;
             setSnapshot({ key, order, checkedAt: Date.now() }); setFresh(true);

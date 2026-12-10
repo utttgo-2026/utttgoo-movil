@@ -7,6 +7,7 @@ import { ApiError } from './errors';
 /** Only response shapes explicitly confirmed by the backend may have decoders. */
 export interface SessionContract {
   decodeLogin: (data: unknown) => string;
+  decodeLoginSessionId?: (data: unknown) => string | undefined;
   decodeLoginUser?: (data: unknown, submittedEmail: string) => User;
   decodeIdentity: ((data: unknown) => User) | null;
   decodeProfile: ((data: unknown, identity: User) => User) | null;
@@ -16,7 +17,21 @@ export interface AwsLoginResponse {
   accessToken: string;
   expiresIn: number;
   tokenType: 'Bearer';
+  sessionId?: string;
   user: { id: string; roles: AwsRoles; accountStatus: 'Active' };
+}
+
+export type AwsSessionResponse = AwsLoginResponse & { sessionId: string; refreshToken: string };
+
+export function decodeAwsSessionResponse(data: unknown): AwsSessionResponse {
+  const value = record(data);
+  const expiresIn = typeof value.expiresIn === 'string' && /^\d+$/.test(value.expiresIn) ? Number(value.expiresIn) : value.expiresIn;
+  const login = decodeAwsLoginResponse({ ...value, expiresIn });
+  const refreshToken = value.refreshToken;
+  if (!login.sessionId || !validId(refreshToken) || /\s/.test(refreshToken) || refreshToken === login.accessToken || refreshToken === login.sessionId) {
+    throw new ApiError('invalid_response', 'El servidor no devolvió las credenciales requeridas para renovar la sesión.');
+  }
+  return { ...login, sessionId: login.sessionId, refreshToken };
 }
 
 function invalidLogin(): never {
@@ -73,16 +88,19 @@ export function decodeAwsLoginResponse(data: unknown): AwsLoginResponse {
   if (typeof response.accessToken !== 'string' || !response.accessToken || /\s|[\u0000-\u001f\u007f]/.test(response.accessToken) ||
       typeof response.expiresIn !== 'number' || !Number.isSafeInteger(response.expiresIn) || response.expiresIn <= 0 ||
       response.tokenType !== 'Bearer' || typeof user.id !== 'string' || !user.id.trim() || user.id !== user.id.trim() ||
-      /[\u0000-\u001f\u007f]/.test(user.id) || !validRoles(user.roles) || user.accountStatus !== 'Active') return invalidLogin();
+      /[\u0000-\u001f\u007f]/.test(user.id) || !validRoles(user.roles) || user.accountStatus !== 'Active' ||
+      (response.sessionId != null && (!validId(response.sessionId) || /\s/.test(response.sessionId)))) return invalidLogin();
   // Project known properties only. Extra server fields are not copied into app/session storage.
   return {
     accessToken: response.accessToken, expiresIn: response.expiresIn, tokenType: 'Bearer',
+    ...(typeof response.sessionId === 'string' ? { sessionId: response.sessionId } : {}),
     user: { id: user.id, roles: user.roles as AwsRoles, accountStatus: 'Active' },
   };
 }
 
 export const sessionContract: SessionContract = {
   decodeLogin: (data) => decodeAwsLoginResponse(data).accessToken,
+  decodeLoginSessionId: (data) => decodeAwsLoginResponse(data).sessionId,
   decodeLoginUser: (data, submittedEmail) => {
     const { user } = decodeAwsLoginResponse(data);
     // Login supplies no displayName/email. Keep name absent and use the submitted email for presentation only.

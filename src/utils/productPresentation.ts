@@ -29,8 +29,9 @@ export function photoUserMessage(message: string): string {
 }
 
 export const photoStatusLabels = {
-  Approved: 'Fotografía lista', PendingModeration: 'Revisando fotografía…',
-  PendingUpload: 'Revisando fotografía…',
-  Rejected: 'No se aceptó la fotografía. Elige otra imagen de tu alimento.',
-  ProcessingFailed: 'No pudimos revisar la fotografía. Puedes consultar de nuevo o elegir otra imagen.',
+  Approved: 'Fotografía aprobada', PendingModeration: 'Fotografía en revisión…',
+  PendingUpload: 'La fotografía está pendiente de revisión.',
+  Rejected: 'Fotografía rechazada. Selecciona otra imagen de tu alimento.',
+  ProcessingFailed: 'No se pudo completar la revisión. Puedes consultar de nuevo o elegir otra imagen.',
+  Deleted: 'La fotografía ya no está disponible. Elige otra imagen.',
 } as const;

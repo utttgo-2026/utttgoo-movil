@@ -2,6 +2,13 @@
 
 ## Estado
 
+**Moderación · revisión local 2026-12-02:** el móvil distingue subida, revisión, aprobación, rechazo y fallo. El rechazo indica que se debe seleccionar otra fotografía. El borrador se mantiene abierto ante errores de la foto; no se guarda entre reinicios ni se comparte entre sesiones. El flujo real de esta revisión sigue pendiente de prueba física autorizada.
+
+### Evidencia pendiente de moderación real
+
+- Backend debe autorizar cuenta, entorno y muestras. En Android físico y sin demo, registrar una foto permitida de selección a `Approved`, publicación autorizada y lectura en catálogo. Probar una muestra autorizada que produzca `Rejected` por **contenido** y verificar que no pueda asociarse. Si el entorno permite inducir un fallo del moderador, verificar que no apruebe ni permita asociación. Un archivo inválido, el bundle de Metro y la demo no cubren estos casos.
+- Registrar fecha UTC, revisión móvil, dispositivo, entorno, estado observado y referencia de correlación. Backend debe aportar la revisión desplegada y una traza sanitizada que relacione el asset de prueba con la invocación de Amazon Rekognition, la política aplicada y la decisión persistida. Confirmar rechazo de assets ajenos/no aprobados en POST/PATCH, cierre ante fallos del proveedor y retención/renovación en S3 antes de habilitar release. No anexar JWT, URLs firmadas ni imágenes privadas.
+
 **Actualización UX vigente:** el usuario confirma que la integración real funciona.
 La interfaz pública ya no muestra marcadores de activación, infraestructura, estados wire
 ni IDs internos. Los nombres técnicos que aparecen en esta guía son solo para desarrollo.
@@ -9,7 +16,7 @@ El pulido visual aún requiere inspección física; los reportes de errores ante
 conservan abajo como historial y no representan una nueva incidencia.
 
 Recorrido visible: elegir o tomar fotografía → vista previa → **Subir fotografía** →
-**Revisando fotografía…** → **Fotografía lista** → **Publicar alimento** →
+**Fotografía en revisión…** → **Fotografía aprobada** → **Publicar alimento** →
 **Publicando alimento…** → **¡Alimento publicado!**. Cambiar/quitar conserva las reglas
 de bloqueo existentes; errores ofrecen recuperación sin dar por confirmada una operación.
 
@@ -115,9 +122,9 @@ Reload completo en Expo Go. Si todavía aparece un marcador media-gate-v2 o el a
 Eso no identifica por sí solo qué versión o configuración ejecutaba anteriormente.
 
 Con foto seleccionada se muestra «Sube la fotografía antes de publicar». Los estados
-wire se traducen: revisión pendiente → «Revisando fotografía…», aprobado válido →
-«Fotografía lista», rechazo → «No se aceptó la fotografía. Elige otra imagen de tu alimento».
-Solo Approved con mediaAssetId válido sigue habilitando Publicar con foto.
+wire se traducen: revisión pendiente → «Fotografía en revisión…», aprobado válido →
+«Fotografía aprobada», rechazo → «Fotografía rechazada. Selecciona otra imagen de tu alimento».
+Solo `Approved` del mismo asset y selección (sesión, negocio y destino), revalidado en Media, permite asociar.
 
 Evidencia consultada: OpenAPI EC2 publica upload-url/confirm/complete/GET mediaAssetId,
 máximo 4,000,000 bytes y mediaAssetId en creación. GET lista/detalle incluye pares de
@@ -128,6 +135,8 @@ El SHA realmente desplegado más reciente **sigue pendiente de verificar**. Las 
 históricas a `cd98e56` no acreditan esa versión. No se modifican por esta actualización
 los contratos vigentes ni las reglas de moderación desde el móvil.
 
+**Actualización (HEAD post-integración AI):** el cliente real usa `POST /api/v1/media/{mediaAssetId}/complete` (sin cuerpo) en lugar de `/media/confirm`; `/media/confirm` queda como ruta legacy no invocada. La prueba real del 2026-12-08 acreditó `upload-url` 201, PUT S3 200 y `complete` 200 con `Approved`, además de `Retry-After` en 429 y cancelación de consultas sin repetir el PUT.
+
 1. Elegir una cuenta Seller autorizada y **una sola foto** inocua de prueba, JPEG/PNG/WebP,
    hasta 4,000,000 bytes. La autorización backend recibida aplica a una cuenta Seller
    de prueba; el usuario ejecuta la prueba, no los tests o scripts.
@@ -137,15 +146,15 @@ los contratos vigentes ni las reglas de moderación desde el móvil.
 4. Completar datos reales/categoría AWS, seleccionar la foto y pulsar **Subir
    fotografía** una sola vez. Esta acción sí envía bytes reales. El mismo Uint8Array se
    mide para size y se envía directamente con expo/fetch, sin Blob RN, FormData ni JWT S3.
-5. Solo PUT HTTP200 habilita la confirmación oficial `POST /api/v1/media/confirm`, con
-   `{mediaAssetId}`. El cliente utiliza exclusivamente confirm y nunca llama a complete,
-   aunque esa ruta aparezca en el OpenAPI. No hace falta pulsar otro botón para la
-   confirmación inicial: ocurre dentro de Subir fotografía después del PUT200.
+5. Solo PUT HTTP200 habilita la confirmación oficial `POST /api/v1/media/{mediaAssetId}/complete`,
+   sin cuerpo. El cliente usa exclusivamente `complete` y el backend decide la moderación; la
+   ruta legacy `/api/v1/media/confirm` ya no se invoca desde el flujo real. No hace falta
+   pulsar otro botón para la confirmación inicial: ocurre dentro de Subir fotografía después
+   del PUT200.
 6. Si queda pendiente, el cliente consulta hasta tres veces con espera1/2/3segundos.
    Si sigue pendiente, permite otra consulta explícita; no hace polling infinito.
    Rejected/ProcessingFailed no permiten asociación. No reenviar un PUT incierto.
-7. Si falló confirmación tras PUT200, **Reintentar revisión** usa el mismo asset;
-   no solicita otra URL ni repite PUT. Backend decide el estado y moderación.
+7. Si falla antes del PUT, **Subir fotografía** permite un nuevo intento explícito. Si el PUT se inició pero no devolvió `200` confirmado, **Consultar fotografía** solo lee el mismo asset; no envía otro PUT ni confirma. Si falló **confirm** tras PUT200, consultar primero: solo si Media aún devuelve `PendingUpload` se ofrece **Reintentar revisión** manualmente, con el mismo asset y sin otro PUT. Backend decide la moderación.
 8. Solo tras Approved, decidir explícitamente si se creará **un producto real** con
    Publicar alimento. Comprobar el recibo/ID. Un POST incierto conserva la protección y
    requiere verificación, no repetición automática.

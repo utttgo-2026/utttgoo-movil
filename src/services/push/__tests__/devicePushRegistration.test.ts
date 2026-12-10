@@ -23,7 +23,7 @@ function fixture() {
   };
   const api = { register: jest.fn(async ({ installationId }: { installationId: string }) => ({ deviceTokenId: '507f1f77bcf86cd799439011', installationId, platform: 'android' as const, active: true as const, updatedAt: '2026-11-29T00:00:00Z' })),
     remove: jest.fn(async () => ({ status: 204, headers: {}, data: null })) };
-  const native = { runtime: jest.fn(() => true), setChannel: jest.fn(async () => null), getPermissions: jest.fn(async () => permissionStatus(true)),
+  const native = { runtime: jest.fn(() => true), setChannel: jest.fn(async (): Promise<Notifications.NotificationChannel | null> => null), getPermissions: jest.fn(async () => permissionStatus(true)),
     requestPermissions: jest.fn(async () => permissionStatus(true)), getToken: jest.fn(async () => ({ type: 'android', data: 'fcm-token-fixture-0001' })) };
   return { storage, values, api, native, registration: createDevicePushRegistration(storage, api, native) };
 }
@@ -55,6 +55,17 @@ test('remote Android token is obtained only with the native FCM API and never an
   expect(native.getToken.mock.calls).toHaveLength(1);
 });
 
+test('overlapping permission checks share channel setup and a failed setup can recover', async () => {
+  const { registration, native } = fixture();
+  native.setChannel.mockRejectedValueOnce(new Error('native channel unavailable'));
+  native.setChannel.mockResolvedValue({ id: 'orders' } as Notifications.NotificationChannel);
+  await Promise.all([registration.permission(false), registration.permission(false)]);
+  expect(native.setChannel).toHaveBeenCalledTimes(1);
+  await registration.permission(false);
+  await registration.permission(false);
+  expect(native.setChannel).toHaveBeenCalledTimes(2);
+});
+
 test('FCM registration is installation-stable, token-rotation aware, account-bound and stores no raw token', async () => {
   const { registration, storage, values, api, native } = fixture();
   expect(Crypto.randomUUID).toHaveBeenCalledTimes(0);
@@ -82,6 +93,20 @@ test('registration network failure reports retryable error without storing an ow
   expect(JSON.stringify([...values.values()])).not.toContain('fixture-private');
 });
 
+test('a cached record does not skip backend registration after restart or app version change', async () => {
+  const { registration, storage, api, native } = fixture();
+  const args = ['a'.repeat(24), 'jwt', 'fcm-token-fixture-0001'] as const;
+  expect(await registration.register(...args, '1.0.0')).toBe('registered');
+  const restarted = createDevicePushRegistration(storage, api, native);
+  expect(await restarted.register(...args, '1.0.0')).toBe('registered');
+  expect(await restarted.register(...args, '1.0.1')).toBe('registered');
+  expect(api.register.mock.calls.map(([body]) => body)).toEqual([
+    expect.objectContaining({ appVersion: '1.0.0' }),
+    expect.objectContaining({ appVersion: '1.0.0' }),
+    expect.objectContaining({ appVersion: '1.0.1' }),
+  ]);
+});
+
 test('logout unlinks only the locally registered device and preserves the record when unlink fails', async () => {
   const { registration, api, values } = fixture();
   await registration.register('a'.repeat(24), 'jwt-a', 'fcm-token-fixture-0001');
@@ -96,12 +121,68 @@ test('logout unlinks only the locally registered device and preserves the record
   expect(record && JSON.parse(record).needsSync).toBe(true);
 });
 
+test('logout anterior no toca el FCM de otra cuenta ni un registro de otra instalación', async () => {
+  const { registration, values, api } = fixture();
+  const buyer = 'b'.repeat(24);
+  await registration.register(buyer, 'jwt-b', 'fcm-token-fixture');
+  expect(await registration.unregisterCurrent('jwt-a', api, 'a'.repeat(24))).toBe(false);
+  values.set('uttgo.push.installation.v1', 'other-installation');
+  expect(await registration.unregisterCurrent('jwt-b', api, buyer)).toBe(false);
+  expect(api.remove).not.toHaveBeenCalled();
+  expect(await registration.currentOwner()).toBe(buyer);
+});
+
+test('DELETE no confirmado queda pendiente al pasar de A a B; se reintenta solo con autorización de A', async () => {
+  const { registration, values, api } = fixture();
+  const a = 'a'.repeat(24), b = 'b'.repeat(24);
+  await registration.register(a, 'jwt-a', 'fcm-token-fixture-0001');
+  api.remove.mockRejectedValueOnce(new ApiError('http', 'fixture', 404));
+  expect(await registration.unregisterCurrent('jwt-a', api, a)).toBe(false);
+  const slot = `uttgo.push.unlink.v1.${a}`;
+  expect(values.has(slot)).toBe(true);
+  api.register.mockImplementationOnce(async ({ installationId }) => ({ deviceTokenId: '507f1f77bcf86cd799439012', installationId,
+    platform: 'android', active: true, updatedAt: '2026-11-29T00:00:00Z' }));
+  await registration.register(b, 'jwt-b', 'fcm-token-fixture-0001');
+  expect(await registration.currentOwner()).toBe(b);
+  expect(values.has(slot)).toBe(true);
+  expect(api.remove).toHaveBeenCalledTimes(1);
+  await expect(registration.unregisterCurrent('jwt-a-new', api, a)).resolves.toBe(true);
+  expect(api.remove).toHaveBeenLastCalledWith('507f1f77bcf86cd799439011', 'jwt-a-new');
+  expect(values.has(slot)).toBe(false);
+  expect(await registration.currentOwner()).toBe(b);
+});
+
+test('cambiar el access token no duplica un registro FCM confirmado', async () => {
+  const { registration, api } = fixture();
+  const account = 'a'.repeat(24);
+  await registration.register(account, 'access-before', 'fcm-token-fixture-0001');
+  await expect(registration.register(account, 'access-after', 'fcm-token-fixture-0001')).resolves.toBe('registered');
+  expect(api.register).toHaveBeenCalledTimes(1);
+  await expect(registration.register(account, 'access-after', 'ExpoPushToken[synthetic]')).resolves.toBe('error');
+  expect(api.register).toHaveBeenCalledTimes(1);
+});
+
+test('un ID reasignado a B no se intenta borrar al reconciliar A', async () => {
+  const { registration, api } = fixture();
+  const a = 'a'.repeat(24), b = 'b'.repeat(24);
+  await registration.register(a, 'jwt-a', 'fcm-token-fixture-0001');
+  await registration.markSignedOut(a);
+  await registration.register(b, 'jwt-b', 'fcm-token-fixture-0001');
+  await expect(registration.unregisterCurrent('jwt-a', api, a)).resolves.toBe(false);
+  expect(api.remove).not.toHaveBeenCalled();
+  expect(await registration.currentOwner()).toBe(b);
+});
+
 test('push payload accepts only contract events and valid order identifiers', () => {
   const id = '507f1f77bcf86cd799439011';
   expect(parseOrderPushPayload({ eventId: 'event-1', eventType: 'order.created', orderId: id, status: 'Pending' })).toMatchObject({ audience: 'seller', eventId: 'event-1' });
   expect(parseOrderPushPayload({ eventId: 'event-2', eventType: 'order.status.changed', orderId: id, status: 'Accepted' })).toMatchObject({ audience: 'buyer' });
+  expect(parseOrderPushPayload({ eventId: 'event-ready', eventType: 'order.status.changed', orderId: id, status: 'Ready' })).toMatchObject({ audience: 'buyer', status: 'Ready' });
+  expect(parseOrderPushPayload({ eventId: 'event-rejected', eventType: 'order.status.changed', orderId: id, status: 'Rejected' })).toMatchObject({ audience: 'buyer' });
+  expect(parseOrderPushPayload({ eventId: 'event-cancelled', eventType: 'order.status.changed', orderId: id, status: 'CancelledByBuyer' })).toMatchObject({ audience: 'seller' });
   expect(parseOrderPushPayload({ eventId: 'order.status.changed:507f1f77bcf86cd799439011:Delivered', eventType: 'order.status.changed', orderId: id, status: 'Delivered' })).toMatchObject({ audience: 'buyer', status: 'Delivered' });
   for (const payload of [null, { eventId: 'event-1', eventType: 'account.deleted', orderId: id, status: 'Pending' },
     { eventId: 'event-1', eventType: 'order.created', orderId: id, status: 'Accepted' }, { eventId: 'event-1', eventType: 'order.status.changed', orderId: 'bad/id', status: 'Ready' },
-    { eventType: 'order.status.changed', orderId: id, status: 'Accepted' }]) expect(parseOrderPushPayload(payload)).toBeNull();
+    { eventType: 'order.ready', eventId: 'event', orderId: id, status: 'Ready' },
+    { eventType: 'order.status.changed', notificationId: 'event', orderId: id, status: 'Accepted' }]) expect(parseOrderPushPayload(payload)).toBeNull();
 });

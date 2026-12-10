@@ -44,7 +44,7 @@ describe('Coherencia Refresh y coordinador real de vendedor', () => {
   const previous = process.env.EXPO_PUBLIC_API_BASE_URL;
   beforeEach(() => {
     jest.clearAllMocks();
-    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://aws.example.test';
+    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://3.129.142.54.nip.io'; // Legacy bearer is scoped to its original host; transport is mocked.
     jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;
       const body = path.endsWith('/sellers/me') ? seller : path.endsWith('/auth/me') ? profile :

@@ -23,12 +23,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
 
   const addItem = useCallback((food: FoodItem, quantity = 1) => {
+    if (!Number.isSafeInteger(quantity) || quantity < 1) return;
     setItems((current) => {
       const existing = current.find((item) => item.food.id === food.id);
       if (existing) {
         return current.map((item) =>
           item.food.id === food.id
-            ? { ...item, quantity: item.quantity + quantity }
+            ? { ...item, quantity: Number.isSafeInteger(item.quantity + quantity) ? item.quantity + quantity : item.quantity }
             : item
         );
       }
@@ -41,9 +42,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updateQuantity = useCallback((foodId: string, quantity: number) => {
+    if (!Number.isSafeInteger(quantity) || quantity < 1) return;
     setItems((current) =>
       current.map((item) =>
-        item.food.id === foodId ? { ...item, quantity: Math.max(1, quantity) } : item
+        item.food.id === foodId ? { ...item, quantity } : item
       )
     );
   }, []);

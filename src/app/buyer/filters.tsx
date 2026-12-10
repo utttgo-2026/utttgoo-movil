@@ -7,8 +7,9 @@ import { FilterChip } from '@/components/catalog/FilterChip';
 import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { usesMockCatalog } from '@/config/catalogSource';
 import { catalogRoute, readCatalogSelection, singleParam, type CatalogDestination, type CatalogParams } from '@/utils/catalog';
-import { colors, layout, spacing } from '@/theme';
+import { layout, spacing } from '@/theme';
 import type { ProductSort } from '@/types/api';
+import { fieldIssue, filterPrice } from '@/utils/apiValidation';
 
 export default function FiltersScreen() {
   const router = useRouter();
@@ -20,13 +21,14 @@ export default function FiltersScreen() {
   const [selection, setSelection] = useState(() => readCatalogSelection(params));
   const [price, setPrice] = useState(selection.maxPrice === undefined ? '' : String(selection.maxPrice));
   const [error, setError] = useState<string>();
+  const priceIssue = fieldIssue(() => filterPrice(price));
 
   const apply = () => {
-    const maxPrice = price.trim() ? Number(price) : undefined;
-    if (maxPrice !== undefined && (!Number.isFinite(maxPrice) || maxPrice < 0)) {
-      setError('Ingresa un precio máximo válido.');
+    if (priceIssue) {
+      setError(priceIssue);
       return;
     }
+    const maxPrice = filterPrice(price);
     // Cierra filtros hacia su origen, conserva categoría/query y evita push de otra lista.
     router.dismissTo(catalogRoute(origin, {
       ...selection, maxPrice, availability: origin === '/buyer/available-now' ? 'available' : selection.availability,
@@ -62,10 +64,9 @@ export default function FiltersScreen() {
           {categories.items.map((category) => <FilterChip key={category.id} label={category.name} selected={selection.categoryId === category.id}
             onPress={() => setSelection({ ...selection, categoryId: category.id })} />)}
         </View>
-        <AppInput label="Precio máximo" keyboardType="decimal-pad" value={price} onChangeText={(value) => { setPrice(value); setError(undefined); }} placeholder="Sin límite" />
-        {error ? <AppText color={colors.danger}>{error}</AppText> : null}
+        <AppInput label="Precio máximo" keyboardType="decimal-pad" value={price} onChangeText={(value) => { setPrice(value); setError(undefined); }} error={error ?? priceIssue} placeholder="Sin límite" />
         <AppButton label="Limpiar filtros" variant="outline" onPress={clear} />
-        <AppButton label="Aplicar filtros" onPress={apply} />
+        <AppButton label="Aplicar filtros" disabled={!!priceIssue} onPress={apply} />
       </View>
     </Screen>
   );

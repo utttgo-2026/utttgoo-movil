@@ -22,14 +22,14 @@ describe('PR33 cerrado antes de cualquier request real', () => {
     try { expect(usesProductMediaDemo()).toBe(false); }
     finally { if (previous === undefined) delete process.env.EXPO_PUBLIC_MEDIA_DEMO; else process.env.EXPO_PUBLIC_MEDIA_DEMO = previous; }
   });
-  test('opt-in real permanece cerrado en producción incluso con controlled', () => {
+  test('la compilación autónoma no depende del flag controlled de Metro', () => {
     const previous = process.env.EXPO_PUBLIC_MEDIA_REAL;
     process.env.EXPO_PUBLIC_MEDIA_REAL = 'controlled';
     jest.replaceProperty(globalThis as typeof globalThis & { __DEV__: boolean }, '__DEV__', false);
     try {
       jest.isolateModules(() => {
         const config = jest.requireActual<typeof import('@/config/productMedia')>('@/config/productMedia');
-        expect(config.isRealProductMediaEnabled()).toBe(false);
+        expect(config.isRealProductMediaEnabled()).toBe(true);
       });
     } finally { if (previous === undefined) delete process.env.EXPO_PUBLIC_MEDIA_REAL; else process.env.EXPO_PUBLIC_MEDIA_REAL = previous; }
   });

@@ -12,6 +12,8 @@ import { RequireSession } from '@/components/navigation/RequireSession';
 
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+// This suite exercises the form and transport, not native animation timing.
+jest.mock('@/hooks/useReducedMotion', () => ({ useReducedMotion: () => true }));
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, navigate: mockPush, replace: mockPush }) }));
 jest.mock('@/navigation/useSafeBack', () => ({ useSafeBack: () => jest.fn() }));
@@ -62,10 +64,12 @@ describe('Registro HTTPS desde formulario, sin AWS real', () => {
 
   async function submit(email = ' Fixture-Private@UTTT.EDU.MX ', confirmation = secret, deferred = false) {
     const view = await render(<Harness />);
-    await fireEvent.changeText(view.getByPlaceholderText('Mariana López Cruz'), ' Synthetic Private Name ');
-    await fireEvent.changeText(view.getByPlaceholderText('matricula@uttt.edu.mx'), email);
-    await fireEvent.changeText(view.getByPlaceholderText('········'), secret);
-    await fireEvent.changeText(view.getByPlaceholderText('Repite tu contraseña'), confirmation);
+    await act(async () => {
+      await fireEvent.changeText(view.getByPlaceholderText('Mariana López Cruz'), ' Synthetic Private Name ');
+      await fireEvent.changeText(view.getByPlaceholderText('matricula@uttt.edu.mx'), email);
+      await fireEvent.changeText(view.getByPlaceholderText('········'), secret);
+      await fireEvent.changeText(view.getByPlaceholderText('Repite tu contraseña'), confirmation);
+    });
     if (deferred) await act(async () => { void fireEvent.press(view.getByRole('button', { name: 'Crear mi cuenta' })); });
     else await fireEvent.press(view.getByRole('button', { name: 'Crear mi cuenta' }));
     return view;
