@@ -58,6 +58,21 @@ describe('AuthContext como única autoridad de sesión', () => {
     expect(result.current.isAuthenticated).toBe(false);
   });
 
+  test('dos entradas simultáneas despachan un solo login y conservan su resultado', async () => {
+    let finish!: (value: User) => void;
+    mockSession.login.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await act(async () => {
+      const first = result.current.login(user.email, ' pass!ñ ');
+      expect(await result.current.login(user.email, ' pass!ñ ')).toMatchObject({ success: false });
+      expect(mockSession.login).toHaveBeenCalledTimes(1);
+      expect(mockSession.login).toHaveBeenCalledWith(user.email, ' pass!ñ ');
+      finish(user);
+      expect(await first).toEqual({ success: true });
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+  });
+
   test('restaura solo usuario validado por el coordinador y logout lo elimina', async () => {
     mockSession.restore.mockResolvedValueOnce(user);
     const { result } = await renderHook(useAuth, { wrapper: AuthProvider });

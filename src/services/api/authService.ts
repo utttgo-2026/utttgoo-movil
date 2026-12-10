@@ -14,6 +14,11 @@ export function passwordLogin(input: LoginRequest, client = httpClient) {
 
 export const authService = {
   login: (input: LoginRequest) => passwordLogin(input),
+  refresh(refreshToken: string, origin: string) {
+    return httpClient.request('/api/v1/auth/refresh', {
+      method: 'POST', body: { refreshToken: bearerToken(refreshToken) }, expectedStatuses: [200], expectedOrigin: origin,
+    });
+  },
   register(input: RegisterRequest) {
     assertAllowedFields(input, ['email', 'password', 'displayName']);
     return httpClient.request('/api/v1/auth/register', {
@@ -30,7 +35,7 @@ export const authService = {
   getMe(token: string) {
     return httpClient.request('/api/v1/auth/me', { token: bearerToken(token), expectedStatuses: [200] });
   },
-  logout(token: string) {
-    return httpClient.request('/api/v1/auth/logout', { method: 'POST', token: bearerToken(token), expectedStatuses: [204] });
+  logout(token: string, origin?: string) {
+    return httpClient.request('/api/v1/auth/logout', { method: 'POST', token: bearerToken(token), expectedStatuses: [204], expectedOrigin: origin });
   },
 };

@@ -146,3 +146,17 @@ GET del despliegue confirma upload-url/confirm/complete/estado y ProductResponse
 # Primera prueba física real — pendiente
 
 Backend autoriza cuenta Seller de prueba y reporta upload/confirm/Approved/POST/GET probados manualmente en producción; PATCH tiene código/E2E, pero no prueba manual de producción confirmada. Retención reportada de fotografías: 30 días; no confundirla con expiración de URLs PUT/GET a 5 minutos ni implementar borrado local de assets. Prueba manual acotada a una foto y, con autorización, un producto. Renovación explícita de Mis alimentos reinicia el intento GET acotado sin crear productos.
+## Moderación de fotografías: recuperación y pertenencia
+
+Mantener el panel redondeado de UI-036/037 y el listado UI-035. Diferenciar subida, revisión, aprobación, rechazo con selección de otra foto y revisión fallida. Una interrupción de red no borra los campos del borrador abierto. Solo una aprobación del asset vinculado a la selección, sesión, vendedor y destino puede habilitar su asociación. El cliente no clasifica el contenido ni cambia el contrato Media. Release permanece cerrado; la acreditación de Rekognition requiere prueba física autorizada y traza del backend.
+
+## Enmienda 2026-12-08: integración AI y Media `complete` (post-release)
+
+Integración de `feature/mobile-ai-integration` sobre el HEAD de auditoría. Cambios de contrato y alcance:
+
+- **Descripción editable:** `ProductPatch` admite `description` (máx. 500) y el PATCH puede enviarla sin modificar precio, stock o foto. La creación mantiene la descripción obligatoria.
+- **Asistente IA:** `POST /api/v1/products/generate-description` con JWT de sesión y Seller activo, body `{name, ingredients?, tone?}`, respuesta `{suggestedDescription, model, generatedAt}`. El texto es una sugerencia editable y solo se aplica con acción explícita del usuario. Timeout 12 s, sin reintento automático, 429 con `Retry-After`, 503 con redacción manual.
+- **Media confirm:** el cliente real invoca `POST /api/v1/media/{mediaAssetId}/complete` sin cuerpo; `/api/v1/media/confirm` queda como ruta legacy no utilizada. Se añade el estado `Deleted` y la cancelación de consultas sin repetir el PUT.
+- **Media en Release:** habilitada por defecto en compilaciones Release con opt-out `EXPO_PUBLIC_MEDIA_RELEASE=disabled`; se conservan autorización Seller, pin de origen HTTPS y requisito `Approved`.
+- **Evidencia:** Media VERIFIED (upload-url 201, PUT S3 200, complete 200/Approved). AI móvil MOBILE IMPLEMENTED; inferencia Bedrock exitosa NO VERIFICADA (backend 503). Traza específica de Rekognition NOT VERIFIED.
+- **Release:** sin nuevo AAB; 1.2.1 / VC9 se mantiene. El próximo artefacto de Play requiere incremento de versionName/versionCode porque el HEAD ya contiene funcionalidad post-release.

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, render, fireEvent, waitFor } from '@testing-library/react-native';
 import Draft from '@/app/seller/product-draft';
 import Products from '@/app/seller/products';
 import { pr33Demo } from '../pr33Demo';
@@ -16,14 +16,17 @@ jest.mock('@/services/productPhoto', () => ({ selectProductPhoto: (...args: unkn
 jest.mock('expo-file-system', () => ({ File: class { exists = true; size = 4; async bytes() { return new Uint8Array([255, 216, 255, 1]); } } }));
 jest.mock('react-native-safe-area-context', () => jest.requireActual('react-native-safe-area-context/jest/mock').default);
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@/hooks/useReducedMotion', () => ({ useReducedMotion: () => true }));
 jest.mock('@/navigation/useSafeBack', () => ({ useSafeBack: () => jest.fn() }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }), useLocalSearchParams: () => mockParams, useFocusEffect: (fn: () => void) => jest.requireActual<typeof import('react')>('react').useEffect(fn, [fn]) }));
 
 async function fill(view: Awaited<ReturnType<typeof render>>) {
-  await fireEvent.changeText(view.getByLabelText('Nombre del alimento'), 'Tacos de piña');
-  await fireEvent.changeText(view.getByLabelText('Descripción del alimento'), 'Con maíz y limón');
-  await fireEvent.changeText(view.getByLabelText('Precio MXN'), '25');
-  await fireEvent.press(view.getByText('Categoría de demostración'));
+  await act(async () => {
+    await fireEvent.changeText(view.getByLabelText('Nombre del alimento'), 'Tacos de piña');
+    await fireEvent.changeText(view.getByLabelText('Descripción del alimento'), 'Con maíz y limón');
+    await fireEvent.changeText(view.getByLabelText('Precio MXN'), '25');
+    await fireEvent.press(view.getByText('Categoría de demostración'));
+  });
 }
 describe('Pantallas reales en modo aislado PR33', () => {
   const previous = process.env.EXPO_PUBLIC_MEDIA_DEMO;
@@ -40,22 +43,25 @@ describe('Pantallas reales en modo aislado PR33', () => {
     await waitFor(() => expect(view.getByRole('button', { name: 'Consultar fotografía' })).not.toBeDisabled());
     expect(view.getByRole('button', { name: 'Publicar alimento' })).toBeDisabled();
     await fireEvent.press(view.getByRole('button', { name: 'Consultar fotografía' }));
+    await waitFor(() => expect(view.getByRole('button', { name: 'Publicar alimento' })).not.toBeDisabled());
     await fireEvent.press(view.getByRole('button', { name: 'Publicar alimento' }));
-    expect(view.getByText('Alimento guardado solo en demostración')).toBeTruthy();
+    expect(await view.findByText('Alimento guardado solo en demostración')).toBeTruthy();
     expect(pr33Demo.list()).toHaveLength(1);
     await fireEvent.press(view.getByRole('button', { name: 'Crear otro alimento' }));
     expect(view.getByLabelText('Nombre del alimento').props.value).toBe('');
     expect(view.queryByLabelText('Vista previa de fotografía')).toBeNull();
     await fill(view); await fireEvent.press(view.getByRole('button', { name: 'Publicar alimento' }));
+    await waitFor(() => expect(pr33Demo.list()).toHaveLength(2));
     expect(pr33Demo.list()).toHaveLength(2); expect(mockCreate).not.toHaveBeenCalled(); expect(mockConsult).not.toHaveBeenCalled();
   });
   test.each(['Rejected', 'ProcessingFailed'])('%s mantiene formulario y bloquea asociación', async (outcome) => {
     const view = await render(<Draft />); await fill(view);
     await fireEvent.press(view.getByRole('button', { name: 'Elegir de galería' }));
-    await fireEvent.press(view.getByText(outcome === 'Rejected' ? 'No se aceptó la fotografía. Elige otra imagen de tu alimento.' : 'No pudimos revisar la fotografía. Puedes consultar de nuevo o elegir otra imagen.'));
+    await fireEvent.press(view.getByText(outcome === 'Rejected' ? 'Fotografía rechazada. Selecciona otra imagen de tu alimento.' : 'No se pudo completar la revisión. Puedes consultar de nuevo o elegir otra imagen.'));
     await fireEvent.press(view.getByRole('button', { name: 'Subir fotografía' }));
     await waitFor(() => expect(view.getByRole('button', { name: 'Consultar fotografía' })).not.toBeDisabled());
     await fireEvent.press(view.getByRole('button', { name: 'Consultar fotografía' }));
+    await waitFor(() => expect(view.getByRole('button', { name: 'Quitar fotografía' })).not.toBeDisabled());
     expect(view.getByRole('button', { name: 'Publicar alimento' })).toBeDisabled();
     expect(view.getByLabelText('Nombre del alimento').props.value).toBe('Tacos de piña');
     await fireEvent.press(view.getByRole('button', { name: 'Quitar fotografía' }));
@@ -85,6 +91,22 @@ describe('Pantallas reales en modo aislado PR33', () => {
     await fireEvent.press(view.getByRole('button', { name: 'Quitar imagen actual (demostración)' }));
     expect(view.queryByLabelText('Imagen actual de demostración')).toBeNull();
     expect(pr33Demo.list()).toHaveLength(1); expect(mockCreate).not.toHaveBeenCalled(); expect(mockConsult).not.toHaveBeenCalled();
+  });
+  test('reactivar otro alimento no arrastra la fotografía aprobada del editor anterior', async () => {
+    const first = await pr33Demo.create({ name: 'Tacos de piña', description: 'Con maíz', ingredients: [], price: 25, stock: 4, categoryId: '507f1f77bcf86cd799439031' });
+    const second = await pr33Demo.create({ name: 'Torta de maíz', description: 'Con maíz', ingredients: [], price: 25, stock: 4, categoryId: '507f1f77bcf86cd799439031' });
+    await pr33Demo.availability(second.id, 'Paused');
+    const view = await render(<Products />);
+    await fireEvent.press(view.getByRole('button', { name: 'Editar Tacos de piña' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Elegir de galería' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Subir fotografía' }));
+    await waitFor(() => expect(view.getByRole('button', { name: 'Consultar fotografía' })).not.toBeDisabled());
+    await fireEvent.press(view.getByRole('button', { name: 'Consultar fotografía' }));
+    expect(view.getByRole('button', { name: 'Guardar fotografía simulada' })).not.toBeDisabled();
+    await fireEvent.press(view.getByRole('button', { name: 'Reactivar Torta de maíz' }));
+    expect(view.getByRole('button', { name: 'Guardar fotografía simulada' })).toBeDisabled();
+    expect(view.queryByLabelText('Vista previa de fotografía')).toBeNull();
+    expect(pr33Demo.uri(first.id)).toBeFalsy(); expect(pr33Demo.uri(second.id)).toBeFalsy();
   });
   test('detalle comprador simula caducidad y renovación sin GET a AWS ni compras', async () => {
     const get = jest.spyOn(productService, 'getById');

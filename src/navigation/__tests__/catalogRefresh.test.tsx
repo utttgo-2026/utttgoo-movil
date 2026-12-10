@@ -44,3 +44,4 @@ describe('Catálogo real se revalida al volver, sin rehacer el navegador', () =>
     expect(request).toHaveBeenLastCalledWith('/api/v1/products', expect.objectContaining({ query: expect.objectContaining({ search: 'maiz', sortBy: undefined }) }));
   });
 });
+jest.mock('@/context/BuyerInboxContext', () => ({ BuyerInboxProvider: ({ children }: { children: React.ReactNode }) => children, useBuyerInbox: () => ({}) }));

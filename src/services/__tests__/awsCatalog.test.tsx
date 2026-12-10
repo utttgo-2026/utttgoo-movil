@@ -5,6 +5,7 @@ import Search from '@/app/buyer/(tabs)/search';
 import Detail from '@/app/buyer/food/[id]';
 import Filters from '@/app/buyer/filters';
 import Notifications from '@/app/buyer/(tabs)/notifications';
+import { BuyerInboxProvider } from '@/context/BuyerInboxContext';
 import { httpClient } from '../api/httpClient';
 import { ApiError } from '../api/errors';
 import { productMetadata } from '../__fixtures__/product';
@@ -15,8 +16,13 @@ jest.mock('@/navigation/useSafeBack', () => ({ useSafeBack: () => jest.fn() }));
 const mockParams: Record<string, string> = {};
 const mockPush = jest.fn(); const mockSetParams = jest.fn((value: Record<string, string>) => Object.assign(mockParams, value));
 const mockPrepare = jest.fn();
+const mockListNotifications = jest.fn();
+const mockMarkNotificationRead = jest.fn();
+const mockMarkAllNotificationsRead = jest.fn();
+const mockUnreadCount = jest.fn();
+const mockValidatePushOrder = jest.fn();
 let mockAuthenticated = true;
-jest.mock('@/context/AuthContext', () => ({ useAuth: () => ({ prepareOrder: mockPrepare, isAuthenticated: mockAuthenticated }) }));
+jest.mock('@/context/AuthContext', () => ({ useAuth: () => ({ prepareOrder: mockPrepare, isAuthenticated: mockAuthenticated, user: { id: 'buyer-fixture' }, orderPushStatus: 'permission-required', listNotifications: mockListNotifications, markNotificationRead: mockMarkNotificationRead, markAllNotificationsRead: mockMarkAllNotificationsRead, notificationUnreadCount: mockUnreadCount, validatePushOrder: mockValidatePushOrder }) }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, navigate: mockPush, setParams: mockSetParams, dismissTo: mockPush }), useLocalSearchParams: () => mockParams,
   useFocusEffect: (callback: () => void | (() => void)) => jest.requireActual<typeof import('react')>('react').useEffect(callback, [callback]) }));
 
@@ -47,6 +53,8 @@ describe('Catálogo AWS sin fallback ni mezcla de fotos/productos mock', () => {
     const view = await render(<Search />);
     const input = view.getByPlaceholderText('Buscar alimentos');
     await fireEvent.changeText(input, 'tacos'); await view.rerender(<Search />);
+    expect(mockSetParams).toHaveBeenCalledWith({ query: 'tacos' });
+    expect(view.getByPlaceholderText('Buscar alimentos').props.value).toBe('tacos');
     expect(view.getByPlaceholderText('Buscar alimentos')).toBe(input);
     await waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/products', expect.objectContaining({ query: expect.objectContaining({ search: 'tacos' }) })));
   });
@@ -123,12 +131,56 @@ describe('Catálogo AWS sin fallback ni mezcla de fotos/productos mock', () => {
     expect(request.mock.calls.filter(([path]) => path === '/api/v1/products')).toHaveLength(2);
     expect(view.queryByText('No hay alimentos con estos filtros.')).toBeNull();
   });
-  test('avisos AWS muestran habilitación push local sin inventar un historial remoto', async () => {
+  test('avisos AWS muestran el estado vacío real y no consultan sin sesión', async () => {
+    mockListNotifications.mockResolvedValue({ success: true, data: { items: [], page: 1, pageSize: 20, totalCount: 0 } });
     const view = await render(<Notifications />);
-    expect(view.getByText('Los avisos de pedidos se reciben en este dispositivo. Al tocar uno, se consultará el pedido con tu sesión actual.')).toBeTruthy();
-    expect(view.queryByTestId('notifications-list')).toBeNull(); expect(request).not.toHaveBeenCalled();
+    expect(view.getByText('Activar avisos de pedidos')).toBeTruthy();
+    expect(view.getByText('Al tocar un aviso real, se verifica el acceso al pedido con tu sesión actual.')).toBeTruthy();
+    await waitFor(() => expect(view.getByText('Todavía no tienes avisos. Aquí aparecerán las novedades de tus pedidos.')).toBeTruthy());
+    expect(view.queryByTestId('notifications-list')).toBeNull();
+    expect(mockListNotifications).toHaveBeenCalledWith(1, false, expect.anything());
     mockAuthenticated = false; await view.rerender(<Notifications />);
     expect(view.getByText('Exploras como invitado')).toBeTruthy();
-    expect(view.queryByText('Los avisos de pedidos se reciben en este dispositivo. Al tocar uno, se consultará el pedido con tu sesión actual.')).toBeNull();
+    expect(mockListNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  test('aviso de pedido se marca leído y solo abre un pedido autorizado', async () => {
+    const orderId = '507f1f77bcf86cd799439011';
+    const item = { notificationId: 'fixture-notice', eventType: 'order.status.changed', title: 'Pedido listo', body: 'Listo para recoger',
+      createdAt: '2026-11-01T01:00:00Z', readAt: null, data: { orderId, status: 'Ready' } };
+    mockListNotifications.mockResolvedValue({ success: true, data: { items: [item], page: 1, pageSize: 20, totalCount: 1 } });
+    mockMarkNotificationRead.mockResolvedValue({ success: true, data: { ...item, readAt: item.createdAt } });
+    mockValidatePushOrder.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const view = await render(<Notifications />);
+    await fireEvent.press(await view.findByText('Pedido listo'));
+    await view.findByText('No se pudo abrir el pedido con tu sesión actual.');
+    expect(mockMarkNotificationRead).toHaveBeenCalledWith(item.notificationId);
+    expect(mockPush).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByText('Pedido listo'));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/buyer/order-tracking', params: { orderId } }));
+    expect(mockMarkNotificationRead).toHaveBeenCalledTimes(1);
+  });
+
+  test('lectura global sin cuerpo vuelve a consultar el contador y muestra un aviso concurrente', async () => {
+    const original = { notificationId: '507f1f77bcf86cd799439014', eventType: 'order.accepted', title: 'Pedido aceptado', body: 'Aceptamos tu pedido',
+      createdAt: '2026-11-01T01:00:00Z', readAt: null, data: {} };
+    const incoming = { ...original, notificationId: '507f1f77bcf86cd799439015', title: 'Pedido listo', eventType: 'order.ready' };
+    const page = { page: 1, pageSize: 20 };
+    mockUnreadCount.mockResolvedValueOnce({ success: true, data: 1 }).mockResolvedValueOnce({ success: true, data: 1 });
+    mockMarkAllNotificationsRead.mockResolvedValueOnce({ success: true, data: null });
+    mockListNotifications.mockResolvedValueOnce({ success: true, data: { ...page, items: [original], totalCount: 1, unreadCount: 1 } })
+      .mockResolvedValueOnce({ success: true, data: { ...page, items: [original], totalCount: 1, unreadCount: 1 } })
+      .mockResolvedValueOnce({ success: true, data: { ...page, items: [incoming], totalCount: 1, unreadCount: 1 } });
+    const view = await render(<BuyerInboxProvider><Notifications /></BuyerInboxProvider>);
+    await view.findByText('Pedido aceptado');
+    await fireEvent.press(view.getByText('Sin leer'));
+    await view.findByText('Pedido aceptado');
+    await fireEvent.press(view.getByText('Marcar todo como leído'));
+    await view.findByText('Pedido listo');
+    expect(view.queryByText('Pedido aceptado')).toBeNull();
+    expect(view.getByText('1 sin leer')).toBeTruthy();
+    expect(mockMarkAllNotificationsRead).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockUnreadCount).toHaveBeenCalledTimes(2));
+    expect(mockListNotifications).toHaveBeenLastCalledWith(1, true, expect.anything());
   });
 });

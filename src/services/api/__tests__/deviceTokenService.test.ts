@@ -9,7 +9,7 @@ afterEach(() => jest.restoreAllMocks());
 test.each([201, 200])('FCM token create/update accepts backend HTTP %s with authenticated native-token DTO', async (status) => {
   const request = jest.spyOn(httpClient, 'request').mockResolvedValue({ status, headers: {}, data: response });
   await expect(deviceTokenService.register({ token: 'native-fcm-token-fixture-123', installationId, platform: 'android', appVersion: '1.0.0' }, 'synthetic.jwt'))
-    .resolves.toEqual(response);
+    .resolves.toEqual({ ...response, httpStatus: status });
   expect(request).toHaveBeenCalledWith('/api/v1/notifications/device-tokens', {
     method: 'POST', token: 'synthetic.jwt',
     body: { token: 'native-fcm-token-fixture-123', installationId, platform: 'android', appVersion: '1.0.0' },

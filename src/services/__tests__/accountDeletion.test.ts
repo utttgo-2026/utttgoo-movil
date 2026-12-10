@@ -324,6 +324,36 @@ test.each([['Buyer'], ['Seller'], ['Buyer', 'Seller']].map((roles) => ({ roles }
 });
 
 
+test('PR #80: la reautenticación adopta el JWT validado y vincula el diario a la sesión sustituta', async () => {
+  const { transport, store } = fixture();
+  const now = Math.floor(Date.now() / 1000);
+  const replacement = `test.${Buffer.from(JSON.stringify({ auth_time: now, exp: now + 600 })).toString('base64url')}.sig`;
+  const identity = { id: input.account, email: 'fixture@uttt.edu.mx', displayName: 'Fixture', roles: ['Buyer'], accountStatus: 'Active' };
+  const response = (data: unknown) => ({ status: 200, data, headers: {} });
+  let active: string | null = input.token;
+  const storage = {
+    read: async () => active, save: jest.fn(async (token: string) => { active = token; }), clear: jest.fn(),
+    retireMatching: jest.fn(async (fingerprint: string, digest: (token: string) => Promise<string>) => {
+      if (active && await digest(active) === fingerprint) active = null;
+    }),
+  };
+  const session = new AuthSession({ storage, journal: orderJournalFixture(), assertSecureTransport: () => undefined,
+    contract: sessionContract, auth: { register: jest.fn(), getMe: jest.fn(async () => response(identity)),
+      login: jest.fn(async () => response({ accessToken: replacement, expiresIn: 600, tokenType: 'Bearer', user: identity, sessionId: 'pr80-fixture' })) },
+    users: { getMe: jest.fn(async () => response({ ...identity, phone: null, avatarUrl: null })), updateMe: jest.fn() },
+    deletion: { store, transport, origin: () => origin },
+  });
+  await session.restore();
+  await expect(session.reauthenticateDeletion(input.account, identity.email, 'fixture-password')).resolves.toBe('verified');
+  expect(storage.save).toHaveBeenCalledWith(replacement);
+  await session.submitDeletion(input.account);
+  expect(transport.submit).toHaveBeenCalledWith(expect.objectContaining({ account: input.account }), replacement);
+  transport.status.mockResolvedValueOnce({ status: 'Completed', mediaPurgeStatus: 'Pending' });
+  await session.refreshDeletion();
+  expect(active).toBeNull();
+  expect(storage.clear).not.toHaveBeenCalled();
+});
+
 test('follow-up reuses the persisted proof without a JWT and distinguishes lookup failure from subsequent completion', async () => {
   const { store, transport, retire } = fixture();
   await new AccountDeletion(store, transport, retire).submit(input, check);

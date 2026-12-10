@@ -4,8 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 
-import { AppButton, AppText, BrandLogo, Screen } from '@/components';
-import { ROUTES } from '@/navigation/routes';
+import { AppButton, AppText, Screen } from '@/components';
 import { colors, radii, spacing } from '@/theme';
 import { useSafeBack } from '@/navigation/useSafeBack';
 
@@ -56,20 +55,20 @@ export default function WelcomeScreen() {
         <AppButton
           label="Iniciar sesión"
           variant="primary"
-          onPress={() => router.push(ROUTES.auth.login)}
+          onPress={() => router.push('/login')}
           style={styles.primaryButton}
         />
         <AppButton
           label="Crear cuenta"
           variant="outline"
-          onPress={() => router.push(ROUTES.auth.register)}
+          onPress={() => router.push('/register')}
           style={styles.secondaryButton}
         />
         <AppButton
           label="Seguir explorando"
           variant="ghost"
           onPress={() => {
-            router.push(ROUTES.demo.first);
+            router.push('/buyer');
           }}
           style={styles.ghostButton}
         />

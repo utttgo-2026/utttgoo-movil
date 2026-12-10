@@ -9,6 +9,7 @@ import { useApiHealth } from '@/hooks/useApiHealth';
 import { colors, spacing } from '@/theme';
 import { pendingRegistration } from '@/services/pendingRegistration';
 import { usePendingRegistration } from '@/hooks/usePendingRegistration';
+import { fieldIssue, formLimits, institutionalEmail, requirePassword } from '@/utils/apiValidation';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -21,6 +22,9 @@ export default function LoginScreen() {
   const [error, setError] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
+  const [attempted, setAttempted] = useState(false);
+  const emailIssue = fieldIssue(() => institutionalEmail(email));
+  const passwordIssue = fieldIssue(() => requirePassword(password));
   useFocusEffect(useCallback(() => {
     const hint = pendingRegistration.getLoginEmailHint();
     if (!hint) return;
@@ -31,10 +35,8 @@ export default function LoginScreen() {
   const handleLogin = async () => {
     if (submitting.current || status === 'restoring') return;
     setError(undefined);
-    if (!email.trim() || !password) {
-      setError('Ingresa tu correo institucional y contraseña.');
-      return;
-    }
+    setAttempted(true);
+    if (emailIssue || passwordIssue) return;
     submitting.current = true;
     setLoading(true);
     try {
@@ -73,8 +75,10 @@ export default function LoginScreen() {
               autoCorrect={false}
               keyboardType="email-address"
               value={email}
-              onChangeText={setEmail}
-              error={error}
+              onChangeText={(value) => { setEmail(value); setError(undefined); }}
+              maxLength={formLimits.email + 1}
+              editable={!loading}
+              error={email || attempted ? emailIssue : undefined}
               placeholder="matricula@uttt.edu.mx"
             />
             <AppInput
@@ -82,10 +86,14 @@ export default function LoginScreen() {
               leftIcon="lock-closed-outline"
               secureTextEntry
               value={password}
-              onChangeText={setPassword}
-              error={error}
+              onChangeText={(value) => { setPassword(value); setError(undefined); }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!loading}
+              error={password || attempted ? passwordIssue : undefined}
               placeholder="········"
             />
+            {error ? <AppText accessibilityRole="alert" color={colors.danger}>{error}</AppText> : null}
             <View style={styles.forgotRow}>
               <AppButton
                 label="¿Olvidaste tu contraseña?"
@@ -140,6 +148,8 @@ export default function LoginScreen() {
               </>
             ) : null}
           </Surface>
+
+          <AppButton label="Aviso de Privacidad" variant="ghost" onPress={() => router.push('/privacy-notice')} />
 
           <View style={styles.signupRow}>
             <AppText variant="body" color={colors.textMuted}>

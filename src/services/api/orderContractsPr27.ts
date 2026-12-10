@@ -4,7 +4,7 @@ export type OrderStatus = 'Pending' | 'Accepted' | 'InPreparation' | 'Ready' | '
 export interface OrderSummaryPr27 {
   orderId: string; productId: string; productName: string; sellerId: string; buyerId: string;
   quantity: number; unitPrice: number; totalAmount: number; currency: 'MXN'; status: OrderStatus;
-  role: 'buyer' | 'seller'; createdAt: string; notes?: string | null;
+  role: 'buyer' | 'seller'; createdAt: string; notes?: string | null; hasReview?: boolean;
 }
 export interface OrderPr27 extends Omit<OrderSummaryPr27, 'role'> {
   paymentMethod: 'Cash'; pickupPoint: string; deliveredAt: string | null; completedAt: string | null;
@@ -20,10 +20,11 @@ function base(value: Record<string, unknown>) {
   if (!text(value.orderId) || !text(value.productId) || !text(value.productName) || !text(value.sellerId) || !text(value.buyerId) ||
       quantity < 1 || !money(unitPrice) || !money(totalAmount) || Math.round(unitPrice * 100) * quantity !== Math.round(totalAmount * 100) ||
       value.currency !== 'MXN' || typeof value.status !== 'string' || !statuses.includes(value.status) || !date(value.createdAt) ||
+      (value.hasReview !== undefined && typeof value.hasReview !== 'boolean') ||
       (value.notes !== undefined && value.notes !== null && (typeof value.notes !== 'string' || value.notes.length > 250 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value.notes)))) return invalidContract();
   return { orderId: value.orderId, productId: value.productId, productName: value.productName, sellerId: value.sellerId, buyerId: value.buyerId,
     quantity, unitPrice, totalAmount, currency: 'MXN' as const, status: value.status as OrderStatus, createdAt: value.createdAt,
-    ...(value.notes !== undefined ? { notes: value.notes as string | null } : {}) };
+    ...(value.notes !== undefined ? { notes: value.notes as string | null } : {}), ...(typeof value.hasReview === 'boolean' ? { hasReview: value.hasReview } : {}) };
 }
 export function orderSummaryPr27(data: unknown): OrderSummaryPr27 {
   const value = object(data);

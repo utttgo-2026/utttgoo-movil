@@ -22,3 +22,10 @@ export function getApiBaseUrl(): string {
   // Expo necesita acceso estático para incluir la variable en el bundle.
   return parseApiBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL);
 }
+
+/**
+ * Origen HTTPS verificado contra el backend desplegado. Se usa como pin para las
+ * operaciones sensibles (Media real, generación de descripción IA, sesión), que
+ * solo deben ejecutarse contra este host y nunca contra un origen arbitrario.
+ */
+export const VERIFIED_API_ORIGIN = 'https://3.129.142.54.nip.io';

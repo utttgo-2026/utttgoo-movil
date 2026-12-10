@@ -7,6 +7,8 @@ import { AwsProductImage } from './AwsProductImage';
 import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { getGridMetrics, useWindowDimensions } from '@/hooks/useResponsive';
 import { useAuth } from '@/context/AuthContext';
+import { reviewsAvailable } from '@/config/reviews';
+import { validReviewId } from '@/services/api/reviewService';
 import { productService } from '@/services/api/productService';
 import { errorMessage } from '@/services/api/errors';
 import { readCatalogSelection, catalogRoute, filtersRoute, type CatalogParams } from '@/utils/catalog';
@@ -19,56 +21,66 @@ import { RefreshingProductImage } from './RefreshingProductImage';
 import { Pr33DemoCatalog } from './Pr33DemoCatalog';
 import { usesProductMediaDemo } from '@/config/productMedia';
 import { productUserMessage } from '@/utils/productPresentation';
+import { catalogSearch, catalogSearchMax, fieldIssue } from '@/utils/apiValidation';
 
 type CatalogProps = { title: string; search?: boolean; category?: boolean };
 export function AwsCatalog(props: CatalogProps) { return usesProductMediaDemo() ? <Pr33DemoCatalog /> : <LiveAwsCatalog {...props} />; }
 function LiveAwsCatalog({ title, search = false, category = false }: CatalogProps) {
   const router = useRouter();
   const params = useLocalSearchParams<CatalogParams>();
-  const selection = readCatalogSelection(params);
+  const routeSelection = readCatalogSelection(params);
   const categories = useCatalogCategories();
   const [revision, setRevision] = useState(0);
-  const selectionKey = JSON.stringify([selection.query, selection.categoryId, selection.maxPrice, selection.awsSort, category]);
+  const [draftQuery, setDraftQuery] = useState<{ routeQuery: string; value: string }>();
+  const query = draftQuery?.routeQuery === routeSelection.query ? draftQuery.value : routeSelection.query;
+  const queryIssue = fieldIssue(() => catalogSearch(query));
+  const searchQuery = queryIssue ? routeSelection.query : query;
+  const { categoryId, maxPrice, awsSort } = routeSelection;
+  const selectionKey = JSON.stringify([searchQuery, categoryId, maxPrice, awsSort, category]);
   const [pagination, setPagination] = useState({ selectionKey, page: 1 });
   const page = pagination.selectionKey === selectionKey ? pagination.page : 1;
   const key = JSON.stringify([selectionKey, page, revision]);
   const [result, setResult] = useState<{ key: string; data?: ProductPage; error?: string }>();
   const [fetching, setFetching] = useState(false);
-  const invalidCategory = category && !selection.categoryId;
+  const invalidCategory = category && !categoryId;
   const loading = !invalidCategory && (fetching || result?.key !== key);
   const data = result?.key === key ? result.data : undefined;
   const message = invalidCategory ? 'Selecciona una categoría válida.' : result?.key === key ? result.error : undefined;
-  const selected = categories.items.find((item) => item.id === selection.categoryId);
+  const selected = categories.items.find((item) => item.id === categoryId);
   const dimensions = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const metrics = getGridMetrics(Math.min(width || dimensions.width, dimensions.width), dimensions.fontScale, 0, spacing.md);
   useFocusEffect(useCallback(() => {
     let current = true;
-    if (invalidCategory) return;
+    if (invalidCategory || queryIssue) return;
     setFetching(true);
     const timer = setTimeout(() => {
-      void productService.getPage({ search: selection.query || undefined, categoryId: selection.categoryId, maxPrice: selection.maxPrice,
-        sortBy: selection.awsSort, page }, search ? 'buyer-search' : category ? 'buyer-category' : title === 'Inicio' ? 'buyer-home' : 'buyer-available')
+      void productService.getPage({ search: searchQuery || undefined, categoryId, maxPrice,
+        sortBy: awsSort, page }, search ? 'buyer-search' : category ? 'buyer-category' : title === 'Inicio' ? 'buyer-home' : 'buyer-available')
         .then((value) => { if (current) setResult({ key, data: value }); })
         .catch((cause: unknown) => { if (current) setResult({ key, error: errorMessage(cause) }); })
         .finally(() => { if (current) setFetching(false); });
     }, 300);
     return () => { current = false; clearTimeout(timer); };
-  }, [invalidCategory, key, selection.query, selection.categoryId, selection.maxPrice, selection.awsSort, page, search, category, title]));
+  }, [invalidCategory, queryIssue, key, searchQuery, categoryId, maxPrice, awsSort, page, search, category, title]));
   return <Screen scroll constrained header={<AppHeader title={category ? selected?.name ?? title : title} showBack={!search && title !== 'Inicio'} />}>
     <View style={{ gap: spacing.lg, paddingVertical: spacing.lg }}>
-      {search ? <AppInput label="Buscar alimentos" placeholder="Buscar alimentos" value={selection.query}
-        onChangeText={(query) => router.setParams({ query })} /> : null}
+      {search ? <AppInput label="Buscar alimentos" placeholder="Buscar alimentos" value={query} maxLength={catalogSearchMax + 1} error={queryIssue}
+        onChangeText={(query) => {
+          setDraftQuery({ routeQuery: routeSelection.query, value: query });
+          if (fieldIssue(() => catalogSearch(query))) { setFetching(false); return; }
+          router.setParams({ query });
+        }} /> : null}
       {categories.loading ? <AppText>Cargando categorías…</AppText> : null}
       {categories.error ? <AppText accessibilityRole="alert">{productUserMessage(categories.error)}</AppText> : null}
       {!categories.loading && !categories.error && !categories.items.length ? <AppText>No hay categorías disponibles.</AppText> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-        {categories.items.map((item) => <FilterChip key={item.id} label={item.name} selected={item.id === selection.categoryId}
-          onPress={() => router.push(catalogRoute('/buyer/category', { ...selection, categoryId: item.id }))} />)}
+        {categories.items.map((item) => <FilterChip key={item.id} label={item.name} selected={item.id === categoryId}
+        onPress={() => router.push(catalogRoute('/buyer/category', { ...routeSelection, query: searchQuery, categoryId: item.id }))} />)}
       </View>
-      <AppButton label="Abrir filtros" variant="outline" onPress={() => router.push(filtersRoute(search ? '/buyer/search' : category ? '/buyer/category' : '/buyer/available-now', selection))} />
+      <AppButton label="Abrir filtros" variant="outline" onPress={() => router.push(filtersRoute(search ? '/buyer/search' : category ? '/buyer/category' : '/buyer/available-now', { ...routeSelection, query: searchQuery }))} />
       <MotionFeedback trigger={loading ? 'loading' : message ? 'error' : data?.items.length ? 'content' : 'empty'} style={{ gap: spacing.lg }}>
-      {loading ? <AppText accessibilityLiveRegion="polite">Cargando alimentos…</AppText> : null}
+      {loading && !queryIssue ? <AppText accessibilityLiveRegion="polite">Cargando alimentos…</AppText> : null}
       {message ? <AppText accessibilityRole="alert">{productUserMessage(message)}</AppText> : null}
       {data && !data.items.length ? <Surface bordered><AppText>{data.totalCount === 0 ? 'No hay alimentos con estos filtros.' : 'No hay alimentos en esta página.'}</AppText></Surface> : null}
       <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }}>
@@ -125,6 +137,7 @@ function LiveAwsProductDetail() {
       {message ? <AppText accessibilityLiveRegion="polite">{productUserMessage(message)}</AppText> : null}
       {product ? <>
         <AppText variant="title">{product.name}</AppText>
+        {reviewsAvailable() && validReviewId(product.sellerId) ? <AppButton label="Ver establecimiento" variant="outline" onPress={() => router.push({ pathname: '/buyer/seller-reputation', params: { sellerId: product.sellerId } })} /> : null}
         <Surface bordered><AppText variant="label">Descripción</AppText><AppText>{product.description}</AppText></Surface>
         <AppText>Ingredientes: {product.ingredients.join(', ') || 'Sin ingredientes informados'}</AppText>
         <AppText>{product.status === 'Paused' ? 'En pausa' : product.isAvailable && product.stock > 0 ? 'Disponible' : 'No disponible'} · Stock {product.stock}</AppText>

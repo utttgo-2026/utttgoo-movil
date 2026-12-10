@@ -1,0 +1,15 @@
+# Gitleaks ignore rules — UTTT-Go Móvil
+# Falsos positivos documentados (no son secretos reales):
+
+# 1. Valor de fixture de prueba (ObjectId de MongoDB sintético) en devicePushRegistration.test.ts
+#    Detectado como generic-api-key, pero es un valor sintético de test, no un secreto real.
+#    Commit origen: 9313f168551cd75ea9b53acae24ce20169c7aac7
+9313f168551cd75ea9b53acae24ce20169c7aac7:src/services/push/__tests__/devicePushRegistration.test.ts:generic-api-key:132
+
+# 2. Valor de fixture de prueba (ObjectId de MongoDB sintético) en devicePushRegistration.test.ts
+#    Línea 139, mismo patrón que el anterior.
+9313f168551cd75ea9b53acae24ce20169c7aac7:src/services/push/__tests__/devicePushRegistration.test.ts:generic-api-key:139
+
+# 3. Migration snapshot fingerprint for the same previously reviewed
+#    synthetic MongoDB ObjectId fixture; not a real credential.
+ffd0bda468b062c0c68b5015f381062bb4a29f89:src/services/push/__tests__/devicePushRegistration.test.ts:generic-api-key:143

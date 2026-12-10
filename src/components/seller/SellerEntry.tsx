@@ -8,6 +8,7 @@ import { errorMessage } from '@/services/api/errors';
 import { spacing } from '@/theme';
 import { SellerActivationForm } from './SellerActivationForm';
 import { productUserMessage } from '@/utils/productPresentation';
+import { reviewsAvailable } from '@/config/reviews';
 
 export function SellerEntry({ activationRoute = false, authorizedChildren }: { activationRoute?: boolean; authorizedChildren?: React.ReactNode }) {
   const router = useRouter();
@@ -51,6 +52,7 @@ export function SellerEntry({ activationRoute = false, authorizedChildren }: { a
         {!authorized ? <AppButton label="Volver a iniciar sesión" variant="outline" onPress={() => router.push('/login')} /> : null}
         <AppButton label="Mis productos" disabled={busy || !authorized} onPress={() => router.push('/seller/products')} />
         <AppButton label="Pedidos recibidos" variant="outline" disabled={busy || !authorized} onPress={() => router.push('/seller/orders')} />
+        {authorized && reviewsAvailable() ? <AppButton label="Mis reseñas" variant="outline" disabled={busy} onPress={() => router.push('/seller/reviews')} /> : null}
       </> : null}
       {!(missing && !submissionBlocked && !busy) ? <AppButton label="Reconsultar mi negocio" variant="outline" loading={busy} onPress={refresh} /> : null}
     </View>

@@ -9,6 +9,7 @@ import { getTabBarHeight } from '@/hooks/useResponsive';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { AnimatedBuyerTabBar, AnimatedTabIcon, SlidingTabBackground } from '@/components/navigation/AnimatedBuyerTabBar';
 import { motion } from '@/navigation/motion';
+import { BuyerInboxProvider, useBuyerInbox } from '@/context/BuyerInboxContext';
 
 const icon = (tab: React.ComponentProps<typeof AnimatedTabIcon>['tab'], name: React.ComponentProps<typeof AnimatedTabIcon>['name']) =>
   function TabIcon({ size }: { size: number }) {
@@ -18,6 +19,11 @@ const renderTabBar = (props: React.ComponentProps<typeof AnimatedBuyerTabBar>) =
 const renderTabBackground = () => <SlidingTabBackground />;
 
 export default function BuyerTabs() {
+  return <BuyerInboxProvider><BuyerTabScreens /></BuyerInboxProvider>;
+}
+
+function BuyerTabScreens() {
+  const { count } = useBuyerInbox();
   const insets = useSafeAreaInsets();
   const { fontScale, width } = useWindowDimensions();
   const reduced = useReducedMotion();
@@ -42,7 +48,7 @@ export default function BuyerTabs() {
       <Tabs.Screen name="index" options={{ title: 'Inicio', tabBarAccessibilityLabel: 'Inicio', tabBarButtonTestID: 'tab-index', tabBarIcon: icon('index', 'home-outline') }} />
       <Tabs.Screen name="search" options={{ title: 'Buscar', tabBarAccessibilityLabel: 'Buscar', tabBarButtonTestID: 'tab-search', tabBarIcon: icon('search', 'search-outline') }} />
       <Tabs.Screen name="orders" options={{ title: 'Pedidos', tabBarAccessibilityLabel: 'Pedidos', tabBarButtonTestID: 'tab-orders', tabBarIcon: icon('orders', 'bag-handle-outline') }} />
-      <Tabs.Screen name="notifications" options={{ title: 'Avisos', tabBarAccessibilityLabel: 'Avisos', tabBarButtonTestID: 'tab-notifications', tabBarIcon: icon('notifications', 'notifications-outline') }} />
+      <Tabs.Screen name="notifications" options={{ title: 'Avisos', tabBarAccessibilityLabel: count ? `Avisos, ${count} sin leer` : 'Avisos', tabBarButtonTestID: 'tab-notifications', tabBarIcon: icon('notifications', 'notifications-outline'), tabBarBadge: count ? count > 99 ? '99+' : count : undefined, tabBarBadgeStyle: { backgroundColor: colors.primary, color: colors.textOnPrimary } }} />
       <Tabs.Screen name="profile" options={{ title: 'Perfil', tabBarAccessibilityLabel: 'Perfil', tabBarButtonTestID: 'tab-profile', tabBarIcon: icon('profile', 'person-outline') }} />
     </Tabs>
   );

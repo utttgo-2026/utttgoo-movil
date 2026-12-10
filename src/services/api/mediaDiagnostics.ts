@@ -8,7 +8,8 @@ const last = new Map<MediaStage, MediaDiagnostic>();
 export function recordMediaFailure(stage: MediaStage, method: MediaDiagnostic['method'], operation: string, error: unknown, receivedStatus?: number): MediaDiagnostic {
   const api = error instanceof ApiError ? error : undefined;
   const body = api?.data && typeof api.data === 'object' && !Array.isArray(api.data) ? api.data as Record<string, unknown> : undefined;
-  const code = body && typeof body.code === 'string' && /^(INVALID_OBJECT|ASSET_NOT_FOUND|IMAGE_NOT_APPROVED|IMAGE_NOT_AVAILABLE|UNAUTHORIZED|SELLER_ROLE_REQUIRED|VALIDATION_ERROR|RATE_LIMITED|PRODUCT_NOT_FOUND|PRODUCT_CONFLICT|CATALOG_UNAVAILABLE|MEDIA_UNAVAILABLE|UNAVAILABLE)$/.test(body.code) ? body.code : undefined;
+  const rawCode = api?.code ?? body?.code;
+  const code = typeof rawCode === 'string' && /^(INVALID_OBJECT|ASSET_NOT_FOUND|IMAGE_NOT_APPROVED|IMAGE_NOT_AVAILABLE|UNAUTHORIZED|SELLER_ROLE_REQUIRED|VALIDATION_ERROR|RATE_LIMITED|PRODUCT_NOT_FOUND|PRODUCT_CONFLICT|CATALOG_UNAVAILABLE|MEDIA_UNAVAILABLE|UNAVAILABLE|MEDIA_STORAGE_UNAVAILABLE|MEDIA_OBJECT_NOT_UPLOADED|MEDIA_SIZE_MISMATCH|MEDIA_MIME_MISMATCH|MEDIA_CONTENT_INVALID|S3_UPLOAD_FAILED)$/.test(rawCode) ? rawCode : undefined;
   const correlationId = safeCorrelationId(body?.correlationId) ?? safeCorrelationId(api?.responseCorrelationId);
   const rejected = validationFields(api?.data);
   const status = api?.status ?? receivedStatus;
@@ -23,6 +24,14 @@ export function recordMediaFailure(stage: MediaStage, method: MediaDiagnostic['m
   return value;
 }
 export function getMediaDiagnostic(stage: MediaStage) { return last.get(stage); }
+
+export function traceMediaStep(stage: MediaStage, started: number, response?: { status: number; headers?: Record<string, string> }, moderation?: import('./mediaPr33Simulation').Pr33MediaStatus) {
+  if (!__DEV__) return;
+  const correlationId = ['x-correlation-id', 'correlation-id', 'x-request-id']
+    .map((key) => safeCorrelationId(response?.headers?.[key])).find(Boolean);
+  console.info('[media-step] ' + JSON.stringify({ stage, utc: new Date().toISOString(), durationMs: Date.now() - started,
+    httpStatus: response?.status, correlationId, moderation }));
+}
 export async function mediaOperation<T>(stage: MediaStage, method: MediaDiagnostic['method'], operation: string, run: () => Promise<T>): Promise<T> {
   try { return await run(); }
   catch (cause) { recordMediaFailure(stage, method, operation, cause); throw cause; }

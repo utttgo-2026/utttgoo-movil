@@ -3,7 +3,7 @@ import type { LocalProductPhoto } from '@/services/productPhoto';
 import type { JsonValue } from '@/types/api';
 import { readProductImage } from '@/services/productImageFile';
 
-export type Pr33MediaStatus = 'PendingUpload' | 'PendingModeration' | 'Approved' | 'Rejected' | 'ProcessingFailed';
+export type Pr33MediaStatus = 'PendingUpload' | 'PendingModeration' | 'Approved' | 'Rejected' | 'ProcessingFailed' | 'Deleted';
 type ResponseValue = unknown;
 /** Test-only transport: no default implementation and no access to the AWS session. */
 export interface Pr33SimulationTransport {

@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { createAuthSession } from '../authSession';
 import { fetch as expoFetch } from 'expo/fetch';
 import ProfileScreen from '@/app/buyer/(tabs)/profile';
+import ForgotPasswordScreen from '@/app/(auth)/forgot-password';
 import EditProfileScreen from '@/app/buyer/(private)/edit-profile';
 import AccountSettingsScreen from '@/app/buyer/(private)/account-settings';
 import DeleteAccountScreen from '@/app/buyer/(private)/delete-account';
@@ -14,6 +15,8 @@ import { SellerEntry } from '@/components/seller/SellerEntry';
 import { productService } from '../api/productService';
 import { orderService } from '../api/orderService';
 import { ApiError } from '../api/errors';
+import { httpClient } from '../api/httpClient';
+import { devicePushService } from '../api/devicePushService';
 import type { ProductResponse } from '@/types/api';
 import type { OrderPr27 } from '../api/orderContractsPr27';
 import { productMetadata } from '../__fixtures__/product';
@@ -47,9 +50,11 @@ jest.mock('expo-secure-store', () => ({
 
 const valid = {
   accessToken: 'synthetic.aws.token', expiresIn: 3600, tokenType: 'Bearer',
+  refreshToken: 'synthetic.refresh.fixture', sessionId: 'synthetic-session',
   user: { id: 'synthetic-mongo-id', roles: ['Buyer'], accountStatus: 'Active' },
 };
 const secure = jest.mocked(SecureStore);
+const origin = 'https://3.129.142.54.nip.io'; // All requests in this suite are intercepted by fetch fixtures.
 const identity = { id: valid.user.id, email: 'fixture@uttt.edu.mx', displayName: 'Identity fixture', roles: ['Buyer'], accountStatus: 'Active' };
 const profile = { id: valid.user.id, email: identity.email, displayName: 'Profile fixture', phone: null, avatarUrl: null, roles: ['Buyer'] };
 const expectedUser = { id: valid.user.id, role: 'buyer', fullName: profile.displayName, email: identity.email, accountStatus: 'Active', phone: null, avatar: null };
@@ -57,14 +62,20 @@ const expectedUser = { id: valid.user.id, role: 'buyer', fullName: profile.displ
 describe('Login real del cliente/contrato/contexto con fetch y SecureStore simulados', () => {
   const previous = process.env.EXPO_PUBLIC_API_BASE_URL;
   let storedToken: string | null;
+  let storedPair: { raw: string; accessToken: string } | undefined;
   let transport: jest.SpyInstance<ReturnType<typeof fetch>, Parameters<typeof fetch>>;
   beforeEach(() => {
-    jest.clearAllMocks(); storedToken = null;
+    jest.clearAllMocks(); storedToken = null; storedPair = undefined;
     const journal = new Map<string, string>();
-    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://aws.example.test';
+    process.env.EXPO_PUBLIC_API_BASE_URL = origin;
     secure.isAvailableAsync.mockResolvedValue(true);
-    secure.getItemAsync.mockImplementation(async (key) => key === 'uttgo.aws.jwt' ? storedToken : journal.get(key) ?? null);
-    secure.setItemAsync.mockImplementation(async (key, token) => { if (key === 'uttgo.aws.jwt') storedToken = token; else journal.set(key, token); });
+    secure.getItemAsync.mockImplementation(async (key) => key === 'uttgo.aws.jwt' ?
+      (storedPair && storedPair.accessToken === storedToken ? storedPair.raw : storedToken) : journal.get(key) ?? null);
+    secure.setItemAsync.mockImplementation(async (key, token) => {
+      if (key !== 'uttgo.aws.jwt') { journal.set(key, token); return; }
+      storedPair = token.startsWith('{') ? { raw: token, accessToken: (JSON.parse(token) as { accessToken: string }).accessToken } : undefined;
+      storedToken = storedPair?.accessToken ?? token;
+    });
     secure.deleteItemAsync.mockImplementation(async (key) => { if (key === 'uttgo.aws.jwt') storedToken = null; else journal.delete(key); });
     transport = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const path = String(url);
@@ -78,20 +89,251 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     jest.restoreAllMocks();
   });
 
-  test('login HTTPS valida Buyer/Active y almacena solo accessToken antes de autenticar', async () => {
+  const getStoredPair = () => JSON.parse(storedPair?.raw ?? 'null') as typeof valid | null;
+  const unauthorized = (code = 'UNAUTHORIZED') => Response.json({ correlationId: 'fixture', status: 401, code, message: 'fixture' }, { status: 401 });
+  const credentialFields = ({ accessToken, refreshToken, sessionId }: typeof valid) => ({ accessToken, refreshToken, sessionId });
+
+  test('dos rotaciones, restauración, logout 204 y rechazo de credenciales anteriores (protocolo simulado)', async () => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'fixture-password');
+    const pairs = [valid, { ...valid, accessToken: 'fixture.access.1', refreshToken: 'fixture.refresh.1' },
+      { ...valid, accessToken: 'fixture.access.2', refreshToken: 'fixture.refresh.2' }];
+    let step = 0, expire = true, revoked = false;
+    const observed: number[] = [];
+    transport.mockImplementation(async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      const bearer = new Headers(init?.headers).get('authorization');
+      if (path.endsWith('/refresh')) {
+        const token = (JSON.parse(String(init?.body)) as { refreshToken: string }).refreshToken;
+        expect(bearer).toBeNull();
+        if (revoked || token !== pairs[step].refreshToken || step === 2) return unauthorized();
+        expire = false;
+        return Response.json(pairs[++step]);
+      }
+      if (path.endsWith('/logout')) {
+        if (bearer !== `Bearer ${pairs[step].accessToken}`) return unauthorized();
+        expect(init?.body).toBeUndefined();
+        revoked = true; observed.push(204);
+        return new Response(null, { status: 204 });
+      }
+      return revoked || expire || bearer !== `Bearer ${pairs[step].accessToken}` ? unauthorized() :
+        Response.json(path.endsWith('/auth/me') ? identity : profile);
+    });
+    await expect(session.refreshProfile()).resolves.toEqual(expectedUser);
+    expect(getStoredPair()).toMatchObject(credentialFields(pairs[1]));
+    const replay = () => fetch(`${origin}/api/v1/auth/refresh`, { method: 'POST', body: JSON.stringify({ refreshToken: valid.refreshToken }) });
+    expect((await replay()).status).toBe(401);
+    expire = true;
+    await expect(session.refreshProfile()).resolves.toEqual(expectedUser);
+    expect(getStoredPair()).toMatchObject(credentialFields(pairs[2]));
+    session.cancelPendingOperations();
+    const reopened = createAuthSession();
+    await expect(reopened.restore()).resolves.toEqual(expectedUser);
+    await reopened.logout();
+    expect(observed).toEqual([204]);
+    expect(getStoredPair()).toBeNull();
+    expect((await fetch(`${origin}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${pairs[2].accessToken}` } })).status).toBe(401);
+    expect((await fetch(`${origin}/api/v1/auth/refresh`, { method: 'POST', body: JSON.stringify({ refreshToken: pairs[2].refreshToken }) })).status).toBe(401);
+  });
+
+  test('caducidad y dos lecturas concurrentes comparten una rotación; PATCH no se reintenta', async () => {
+    const session = createAuthSession();
+    transport.mockResolvedValueOnce(Response.json({ ...valid, expiresIn: 1 }));
+    await session.login(identity.email, 'fixture-password');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    const next = { ...valid, accessToken: 'fixture.access.next', refreshToken: 'fixture.refresh.next' };
+    let rotations = 0, writes = 0;
+    transport.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith('/refresh')) { rotations++; return Response.json(next); }
+      if (init?.method === 'PATCH') { writes++; return unauthorized(); }
+      expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${next.accessToken}`);
+      return Response.json(path.endsWith('/auth/me') ? identity : profile);
+    });
+    await Promise.all([session.revalidateOnForeground(), session.refreshProfile()]);
+    expect(rotations).toBe(1);
+    await expect(session.refreshProfile({ displayName: 'Fixture' })).rejects.toMatchObject({ status: 401 });
+    expect(writes).toBe(1);
+    expect(rotations).toBe(1);
+    expect(getStoredPair()).toMatchObject(credentialFields(next));
+    now.mockRestore();
+  });
+
+  test.each(['network', 403, 429, 401] as const)('refresh %s conserva la sesión salvo rechazo definitivo', async (failure) => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'fixture-password');
+    const notice = jest.fn(); session.subscribeInvalidation(notice);
+    transport.mockImplementation(async (url) => {
+      if (!String(url).endsWith('/refresh')) return unauthorized();
+      if (failure === 'network') throw new Error('fixture connectivity');
+      return failure === 401 ? unauthorized() : Response.json({}, { status: failure });
+    });
+    await expect(session.refreshProfile()).rejects.toMatchObject(failure === 'network' ? { kind: 'network' } : { status: failure });
+    expect(storedToken).toBe(failure === 401 ? null : valid.accessToken);
+    expect(notice.mock.calls).toEqual(failure === 401 ? [['unauthorized']] : []);
+  });
+
+  test.each(['access', 'refresh'] as const)('SESSION_REPLACED explícito en %s invalida y no permite otra renovación', async (kind) => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'fixture-password');
+    const notice = jest.fn(); session.subscribeInvalidation(notice);
+    transport.mockImplementation(async (url) => unauthorized(kind === 'access' || String(url).endsWith('/refresh') ? 'SESSION_REPLACED' : 'UNAUTHORIZED'));
+    await expect(session.refreshProfile()).rejects.toMatchObject({ code: 'SESSION_REPLACED' });
+    await expect(session.refreshProfile()).rejects.toMatchObject({ kind: 'unauthenticated' });
+    expect(notice.mock.calls).toEqual([['replaced']]);
+    expect(transport.mock.calls.filter(([url]) => String(url).endsWith('/refresh'))).toHaveLength(kind === 'access' ? 0 : 1);
+    expect(storedToken).toBeNull();
+  });
+
+  test.each(['logout', 'login'] as const)('respuesta de rotación de A no reabre o sobrescribe tras %s', async (action) => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'fixture-password');
+    let finish!: (response: Response) => void, ready!: () => void;
+    const started = new Promise<void>((resolve) => { ready = resolve; });
+    const other = { ...identity, id: 'fixture-other-id', email: 'other@uttt.edu.mx' };
+    const second = { ...valid, accessToken: 'fixture.access.other', refreshToken: 'fixture.refresh.other', user: other };
+    const late = { ...valid, accessToken: 'fixture.access.late', refreshToken: 'fixture.refresh.late' };
+    transport.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith('/refresh')) return new Promise<Response>((resolve) => { finish = resolve; ready(); });
+      if (path.endsWith('/logout')) {
+        expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${late.accessToken}`);
+        return new Response(null, { status: 204 });
+      }
+      if (path.endsWith('/login')) return Response.json(second);
+      if (new Headers(init?.headers).get('authorization') !== `Bearer ${second.accessToken}`) return unauthorized();
+      return Response.json(path.endsWith('/auth/me') ? other : { ...profile, ...other });
+    });
+    const renewing = expect(session.refreshProfile()).rejects.toMatchObject({ kind: 'cancelled' });
+    await started;
+    const switching = action === 'logout' ? session.logout() : session.login(other.email, 'fixture-password');
+    if (action === 'login') await switching;
+    finish(Response.json(late));
+    await Promise.all([switching, renewing]);
+    expect(storedToken).toBe(action === 'login' ? second.accessToken : null);
+  });
+
+  test('fallo de almacenamiento tras rotación confirmada retira la pareja consumida', async () => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'fixture-password');
+    transport.mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(Response.json({ ...valid, refreshToken: 'fixture.refresh.next' }));
+    secure.setItemAsync.mockRejectedValueOnce(new Error('storage fixture'));
+    await expect(session.refreshProfile()).rejects.toMatchObject({ kind: 'storage' });
+    expect(storedToken).toBeNull();
+    await expect(createAuthSession().restore()).resolves.toBeNull();
+  });
+
+  test('login sin refreshToken se rechaza antes de abrir sesión', async () => {
+    transport.mockResolvedValueOnce(Response.json({ ...valid, refreshToken: undefined }));
+    await expect(createAuthSession().login(identity.email, 'fixture-password')).rejects.toMatchObject({ kind: 'invalid_response' });
+    expect(storedToken).toBeNull();
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  test('FCM registra con el access renovado y desvincula esa cuenta al cerrar sesión', async () => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'fixture-password');
+    jest.spyOn(devicePushService, 'isSupported').mockReturnValue(true);
+    jest.spyOn(devicePushService, 'permission').mockResolvedValue('granted');
+    const sync = jest.spyOn(devicePushService, 'sync').mockResolvedValue('registered');
+    const unlink = jest.spyOn(devicePushService, 'unregister').mockResolvedValue(true);
+    const next = { ...valid, accessToken: 'fixture.push.access', refreshToken: 'fixture.push.refresh' };
+    transport.mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(Response.json(next));
+    await expect(session.syncOrderPush(false, 'fixture-fcm-token')).resolves.toBe('registered');
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledWith(identity.id, next.accessToken, 'fixture-fcm-token', expect.any(Function));
+    await expect(session.logout()).resolves.toEqual({ revocationPending: false });
+    expect(unlink).toHaveBeenCalledWith(next.accessToken, identity.id);
+  });
+
+  test('cambio de cuenta intenta desvincular con A antes de iniciar B, incluso si el DELETE no se confirma', async () => {
+    const session = createAuthSession();
+    await session.login(identity.email, 'fixture-password');
+    const unlink = jest.spyOn(devicePushService, 'unregister').mockResolvedValue(false);
+    const other = { ...identity, id: 'fixture-other-id', email: 'other@uttt.edu.mx' };
+    transport.mockClear();
+    transport.mockResolvedValueOnce(Response.json({ ...valid, user: other }))
+      .mockResolvedValueOnce(Response.json(other)).mockResolvedValueOnce(Response.json({ ...profile, ...other }));
+    await expect(session.login(other.email, 'fixture-password')).resolves.toMatchObject({ id: other.id });
+    expect(unlink).toHaveBeenCalledWith(valid.accessToken, identity.id);
+    expect(unlink.mock.invocationCallOrder[0]).toBeLessThan(transport.mock.invocationCallOrder[0]);
+  });
+
+  test('login HTTPS valida Buyer/Active y almacena ambas credenciales antes de autenticar', async () => {
     const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
     await act(async () => { expect(await result.current.login(' Fixture@UTTT.EDU.MX ', 'synthetic-password')).toEqual({ success: true }); });
     expect(transport).toHaveBeenCalledTimes(3);
-    expect(transport).toHaveBeenCalledWith('https://aws.example.test/api/v1/auth/login', expect.objectContaining({
+    expect(transport).toHaveBeenCalledWith(`${origin}/api/v1/auth/login`, expect.objectContaining({
       method: 'POST', body: JSON.stringify({ email: 'fixture@uttt.edu.mx', password: 'synthetic-password' }), redirect: 'error',
     }));
-    expect(secure.setItemAsync).toHaveBeenCalledWith('uttgo.aws.jwt', valid.accessToken, { keychainAccessible: 'fixture-device-only' });
+    expect(secure.setItemAsync).toHaveBeenCalledWith('uttgo.aws.jwt', expect.any(String), { keychainAccessible: 'fixture-device-only' });
+    expect(JSON.parse(storedPair!.raw)).toMatchObject({ accessToken: valid.accessToken, refreshToken: valid.refreshToken, sessionId: valid.sessionId, origin, accountId: valid.user.id });
     expect(storedToken).toBe(valid.accessToken);
     expect(result.current.status).toBe('authenticated');
     expect(result.current.user).toEqual(expectedUser);
-    expect(transport).toHaveBeenCalledWith('https://aws.example.test/api/v1/auth/me', expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
-    expect(transport).toHaveBeenCalledWith('https://aws.example.test/api/v1/users/me', expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
+    expect(transport).toHaveBeenCalledWith(`${origin}/api/v1/auth/me`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
+    expect(transport).toHaveBeenCalledWith(`${origin}/api/v1/users/me`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
     expect(JSON.stringify(secure.setItemAsync.mock.calls)).not.toContain('synthetic-password');
+  });
+
+  test.each(['SESSION_REPLACED', 'UNAUTHORIZED'])('restauración reconoce %s y muestra el motivo correcto', async (code) => {
+    storedToken = valid.accessToken;
+    transport.mockResolvedValueOnce(Response.json({ code, status: 401, correlationId: 'fixture', message: 'backend fixture' }, { status: 401 }));
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect(storedToken).toBeNull());
+    expect(result.current.invalidationRevision).toBe(1);
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(result.current.sessionError).toBe(code === 'SESSION_REPLACED' ? 'Tu sesión se cerró porque se inició sesión en otro dispositivo.' : 'Tu sesión dejó de ser válida. Inicia sesión nuevamente.');
+  });
+
+  test('el rechazo explícito de A cancela transportes vigentes y no afecta un login B', async () => {
+    storedToken = valid.accessToken;
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    const replaced = () => Response.json({ code: 'SESSION_REPLACED', status: 401, correlationId: 'fixture', message: 'backend fixture' }, { status: 401 });
+    let staleSignal: AbortSignal | null | undefined;
+    let finish!: (r: Response) => void;
+    transport.mockImplementationOnce((_url, options) => { staleSignal = options?.signal; return new Promise((resolve) => { finish = resolve; }); });
+    const stale = httpClient.request('/api/v1/auth/me', { token: valid.accessToken }).catch((error: unknown) => error);
+    transport.mockResolvedValueOnce(replaced());
+    await act(async () => {
+      await expect(httpClient.request('/api/v1/auth/me', { token: valid.accessToken })).rejects.toMatchObject({ code: 'SESSION_REPLACED' });
+    });
+    expect(result.current.sessionError).toBe('Tu sesión se cerró porque se inició sesión en otro dispositivo.');
+    expect(staleSignal?.aborted).toBe(true);
+    const b = { ...identity, id: 'another-account', email: 'other@uttt.edu.mx' };
+    transport.mockResolvedValueOnce(Response.json({ ...valid, accessToken: 'fixture.b.jwt', sessionId: 'fixture-b-session', user: b }))
+      .mockResolvedValueOnce(Response.json(b)).mockResolvedValueOnce(Response.json({ ...profile, id: b.id, email: b.email }));
+    await act(async () => { expect((await result.current.login(b.email, 'fixture-password')).success).toBe(true); });
+    await act(async () => { finish(replaced()); expect(await stale).toMatchObject({ kind: 'cancelled' }); });
+    expect(result.current.user?.id).toBe(b.id);
+    expect(storedToken).toBe('fixture.b.jwt');
+    expect(result.current.invalidationRevision).toBe(1);
+    expect(JSON.parse(storedPair!.raw)).toMatchObject({ sessionId: 'fixture-b-session', accountId: b.id });
+  });
+
+  test('logout individual usa el JWT capturado y no despacha logout con el de B', async () => {
+    storedToken = valid.accessToken;
+    const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    let finish!: (response: Response) => void;
+    transport.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let logout!: ReturnType<typeof result.current.logout>;
+    await act(async () => { logout = result.current.logout(); });
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(transport).toHaveBeenLastCalledWith(`${origin}/api/v1/auth/logout`, expect.objectContaining({
+      method: 'POST', headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }),
+    }));
+    let login!: ReturnType<typeof result.current.login>;
+    await act(async () => { login = result.current.login(identity.email, 'fixture-password'); });
+    transport.mockResolvedValueOnce(Response.json({ ...valid, accessToken: 'fixture.b.jwt', sessionId: 'fixture-session-b' }));
+    await act(async () => {
+      finish(Response.json({ status: 401, code: 'SESSION_REPLACED', correlationId: 'fixture', message: 'fixture' }, { status: 401 }));
+      await logout;
+      expect(await login).toMatchObject({ success: true });
+    });
+    expect(storedToken).toBe('fixture.b.jwt');
+    expect(transport.mock.calls.filter(([url]) => String(url).endsWith('/auth/logout'))).toHaveLength(1);
   });
 
   test.each([['Buyer'], ['Seller'], ['Buyer', 'Seller']].map(roles => ({ roles })))('baja propia en la fábrica normal ($roles): exige contraseña y nunca permite elegir otra cuenta', async ({ roles }) => {
@@ -108,7 +350,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     expect(wire.mock.calls.filter(([url]) => String(url).endsWith('/auth/login'))).toHaveLength(0);
     await expect(result.current.reauthenticateDeletion(identity.id, identity.email, 'fixture-password')).rejects.toThrow();
     expect(wire.mock.calls.filter(([url]) => String(url).endsWith('/auth/login'))).toHaveLength(1);
-    expect(wire).toHaveBeenCalledWith('https://aws.example.test/api/v1/auth/login', expect.objectContaining({ method: 'POST' }));
+    expect(wire).toHaveBeenCalledWith(`${origin}/api/v1/auth/login`, expect.objectContaining({ method: 'POST' }));
     await expect(result.current.submitDeletion(identity.id)).rejects.toThrow();
     expect(storedToken).toBe(valid.accessToken);
   });
@@ -127,7 +369,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     });
     const writes = transport.mock.calls.filter(([, options]) => options?.method === 'PATCH');
     expect(writes).toHaveLength(1);
-    expect(writes[0]).toEqual(['https://aws.example.test/api/v1/users/me', expect.objectContaining({ body: JSON.stringify({ displayName: updated.displayName, phone: updated.phone }) })]);
+    expect(writes[0]).toEqual([`${origin}/api/v1/users/me`, expect.objectContaining({ body: JSON.stringify({ displayName: updated.displayName, phone: updated.phone }) })]);
     expect(transport.mock.calls.at(-1)?.[1]).toMatchObject({ method: 'GET', cache: 'no-store' });
     expect(result.current.user).toMatchObject({ fullName: updated.displayName, phone: updated.phone });
     expect(result.current.isAuthenticated).toBe(true);
@@ -248,6 +490,42 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     expect(screen.getByText(profile.displayName)).toBeOnTheScreen();
   });
 
+  test.each([['Buyer'], ['Seller'], ['Buyer', 'Seller']].map(roles => ({ roles })))('Perfil ($roles) conserva accesos reales y retira filas decorativas', async ({ roles }) => {
+    storedToken = valid.accessToken;
+    transport.mockImplementation(async (url) => Response.json({ ...(String(url).endsWith('/auth/me') ? identity : profile), roles }));
+    const view = await render(<AuthProvider><ProfileScreen /></AuthProvider>);
+    await view.findByText(profile.displayName);
+    for (const label of ['Tarjeta universitaria', 'Dirección de entrega', 'Ayuda y soporte', /N\/A/]) {
+      expect(view.queryByText(label)).toBeNull();
+    }
+    const press = async (name: string) => fireEvent.press(view.getByRole('button', { name }));
+    await press(roles.includes('Seller') ? 'Mi negocio' : 'Quiero vender');
+    expect(mockNavigate).toHaveBeenCalledWith('/seller');
+    if (roles.includes('Seller')) {
+      await press('Pedidos recibidos');
+      expect(mockNavigate).toHaveBeenCalledWith('/seller/orders');
+    } else expect(view.queryByRole('button', { name: 'Pedidos recibidos' })).toBeNull();
+    await press('Notificaciones');
+    expect(mockNavigate).toHaveBeenCalledWith('/buyer/notifications');
+    await press('Aviso de Privacidad');
+    expect(mockPush).toHaveBeenCalledWith('/privacy-notice');
+  });
+
+  test('abrir recuperación desde un enlace directo no altera una sesión AWS activa', async () => {
+    storedToken = valid.accessToken;
+    mockCanGoBack.mockReturnValue(false);
+    const view = await render(<AuthProvider><ProfileScreen /><ForgotPasswordScreen /></AuthProvider>);
+    await view.findByText(profile.displayName);
+    transport.mockClear(); secure.deleteItemAsync.mockClear(); secure.setItemAsync.mockClear();
+    expect(view.queryByRole('button', { name: 'Enviar enlace' })).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Volver a iniciar sesión' }));
+    expect(mockReplace).toHaveBeenCalledWith('/login');
+    expect(transport).not.toHaveBeenCalled();
+    expect(secure.deleteItemAsync).not.toHaveBeenCalled();
+    expect(secure.setItemAsync).not.toHaveBeenCalled();
+    expect(storedToken).toBe(valid.accessToken);
+  });
+
   test('PATCH personal con 401 en la sesión vigente invalida el perfil y elimina su token', async () => {
     storedToken = valid.accessToken;
     const { result } = await renderHook(useAuth, { wrapper: AuthProvider });
@@ -298,7 +576,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
       await expect(result.current.consultSeller()).resolves.toMatchObject({ success: true, kind: 'active', seller, roleSynced: true, received: false, uncertain: false });
     });
     expect(result.current.role).toBe('seller'); expect(storedToken).toBe(valid.accessToken);
-    expect(transport).toHaveBeenCalledWith('https://aws.example.test/api/v1/sellers/me', expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
+    expect(transport).toHaveBeenCalledWith(`${origin}/api/v1/sellers/me`, expect.objectContaining({ method: 'GET', headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
     expect(transport.mock.calls.every(([, options]) => options?.method === 'GET')).toBe(true);
     expect(secure.setItemAsync).not.toHaveBeenCalled();
   });
@@ -332,7 +610,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     expect(secure.deleteItemAsync).toHaveBeenCalledWith('uttgo.aws.jwt', { keychainAccessible: 'fixture-device-only' });
     expect(await createAuthSession().restore()).toBeNull();
     expect(transport).toHaveBeenCalledTimes(4);
-    expect(transport).toHaveBeenLastCalledWith('https://aws.example.test/api/v1/auth/logout', expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
+    expect(transport).toHaveBeenLastCalledWith(`${origin}/api/v1/auth/logout`, expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ Authorization: `Bearer ${valid.accessToken}` }) }));
   });
 
   test('sin conexión confirma solo el cierre local y ya no restaura el token', async () => {
@@ -416,7 +694,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     const session = createAuthSession();
     await session.login('fixture@uttt.edu.mx', 'synthetic-password');
     expect(await session.refreshProfile({ displayName: 'Fixture' })).toEqual(expectedUser);
-    expect(transport).toHaveBeenCalledWith('https://aws.example.test/api/v1/users/me', expect.objectContaining({ method: 'PATCH', body: '{"displayName":"Fixture"}' }));
+    expect(transport).toHaveBeenCalledWith(`${origin}/api/v1/users/me`, expect.objectContaining({ method: 'PATCH', body: '{"displayName":"Fixture"}' }));
     expect(transport).toHaveBeenCalledTimes(6);
   });
 
@@ -424,7 +702,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     const session = createAuthSession();
     process.env.EXPO_PUBLIC_API_BASE_URL = 'http://aws.example.test';
     await expect(session.login('fixture@uttt.edu.mx', 'synthetic-password')).rejects.toMatchObject({ kind: 'insecure_transport' });
-    process.env.EXPO_PUBLIC_API_BASE_URL = 'https://aws.example.test';
+    process.env.EXPO_PUBLIC_API_BASE_URL = origin;
     await expect(session.login('fixture@uttt.edu.mx.evil.test', 'synthetic-password')).rejects.toMatchObject({ kind: 'validation' });
     expect(transport).not.toHaveBeenCalled(); expect(secure.setItemAsync).not.toHaveBeenCalled();
   });

@@ -1,3 +1,13 @@
+# AUDITORÍA HISTÓRICA
+
+Este documento corresponde a un corte anterior del proyecto y **NO** representa el estado actual.
+
+Auditoría vigente: `docs/audit/AUDITORIA_MOVIL_FINAL_2026-12-08.md`.
+
+El contenido siguiente se conserva únicamente como registro histórico.
+
+---
+
 # AUDITORÍA UTTT-GO MÓVIL
 
 **Fecha**: 2025-01

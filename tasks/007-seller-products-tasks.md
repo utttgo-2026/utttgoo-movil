@@ -1,5 +1,12 @@
 # Tasks007 — Vendedor/productos
 
+## Moderación de fotografías — EN PRUEBAS
+
+- [x] Estados visibles y recuperación sin perder el borrador abierto ni reenviar un PUT incierto.
+- [x] Vincular cada selección a su sesión, negocio y destino; revalidar `Approved` antes de asociar.
+- [x] Verificación local: 1000/1000 pruebas en 72 suites, TypeScript limpio, lint 0 errores/21 avisos previos, Expo Doctor 20/20 y bundle Android Metro HTTP 200.
+- [ ] Acreditación física con cuenta y muestras autorizadas y traza de backend; ver `docs/MEDIA_PR33_EXPO_GO.md`.
+
 ## Pedidos: acceso reportado y recuperación de conflictos
 - [x] OpenAPI comprobado; GET de bandeja con/sin Pending responde 401 sin sesión. El usuario no encuentra la bandeja; no hay evidencia de un PATCH físico.
 - [x] Acceso Seller directo, filtros paginados, recuperación GET de 409 y trazas seguras. Aplicación de detalle verificado por GET y descarte de lecturas de versión menor.

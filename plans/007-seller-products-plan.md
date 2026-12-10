@@ -1,5 +1,9 @@
 # Plan007 — Vendedor/productos
 
+## Moderación de fotografías — recuperación y pertenencia
+
+Registrar el comienzo del PUT justo antes del envío; permitir reintento explícito si no se alcanzó y conservar el mismo asset para consultas si el resultado es incierto. Vincular la selección de cada borrador/editor a la cuenta y validar el mismo asset con Media antes del POST/PATCH. Invalidar resultados tardíos al cambiar de sesión o producto. Verificar transporte, sesión, UI y regresiones sin red; preparar evidencia física por separado.
+
 ## Corrección de acceso y transiciones de pedidos
 Reutilizar Perfil, SellerEntry, bandeja y detalle. Añadir filtros de estado del contrato a las páginas del vendedor, conservar Todos; validar detalle antes/después de mutar. Reconsultar ante conflicto y exigir una nueva acción explícita. Añadir diagnósticos sanitizados y probar rutas, estados y QR con mocks antes del bundle y la revisión física.
 

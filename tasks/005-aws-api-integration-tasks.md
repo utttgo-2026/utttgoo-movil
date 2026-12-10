@@ -1,5 +1,18 @@
 # Tasks 005 — AWS-API-INTEGRATION
 
+- [x] Sincronizar los cambios locales de sesión con respaldo individual y comprobar TypeScript.
+- [ ] Verificar en un teléfono la apertura de Login y el inicio de sesión desde la APK personal sin Metro.
+
+### Recuperación, Perfil y aviso público
+- [x] Contrastar UI-005 y UI-025 con código y fuentes del backend; no se acreditó recuperación operativa ni aviso aprobado.
+- [x] Verificar con Jest la navegación pública, regresiones de Perfil y ausencia de envío simulado.
+- [ ] Obtener contrato de recuperación y aviso aprobado; verificar el recorrido en Expo Go físico.
+
+### Hardening móvil
+- [x] Contrastar campos con OpenAPI de referencia y validadores; documentar diferencias y unificar guardas de UI/transporte.
+- [x] Añadir revalidación en foreground y regresiones locales de red, 401 tardío, reingreso y doble inicio.
+- [ ] Verificar Expo Go/Android físico y despliegue real; confirmar contrato de reemplazo con Backend.
+
 ### Perfil y cierre de cuenta
 - [x] Implementar aislamiento v2 por cuenta, migración v1 tolerante a interrupciones y reserva serializada entre coordinadores, con pruebas locales A→B→A, diarios ambiguos, resultados tardíos y limpieza de A sin afectar B.
 - [ ] Acreditar en Android físico el cambio A→B y la recuperación v1/v2 con JWT revocado antes de publicar.
@@ -326,6 +339,7 @@ SDK real/config local opt-in3/3 sin red. BundleAndroidHTTP200/2469módulos/12253
 Resultados vigentes: npx tsc --noEmit0errores, npm run lint0errores/30warnings previos, npm run test:ci405/405/28suites sin skipped, npx expo-doctor20/20, diffcheck limpio. npm audit28 (27moderados/1bajo), omitdev21 (20moderados/1bajo), sin fix--force/downgrades. Introspección production conserva nombre/package normal, marcadorBeta false; target36 observado en configuración RN instalada, AAB final no compilado ni firmado.
 Se solicita commit local del trabajo relacionado005 acumulado desde91799ca, revisado como conjunto y con prueba física pendiente explícita. No se incluyen .env/coverage/.expo ni cambios006 ajenos. La autorización posterior del usuario sustituye el no-commit de iteraciones previas para este conjunto; no autoriza push/release ni declaración COMPLETADA.
 Bundle Android dev finalHTTP200/2470módulos, handoff y configuración comprobados solo por booleanos; Metro detenido. Revisión staged50 archivos sin patrones de secreto ni clave publishable local; no garantía criptográfica de scanner. No prueba física, publicación ni registros automáticos.
+
 ## Dependencia007 vendedor
 Se agregan únicamente requestSellerActivation/consultSeller al Context existente con ejecución dentro del coordinador: Bearer no sale a UI, guardas de sesión y generaciones se conservan,401 invalida estado conforme a política y403 no crea permisos. Login/OTP/SecureStore/contratos /me no se alteran. Regresión449/449/31suites aprobada; estado de vendedor unknown/publicación bloqueada hasta contratos. Detalle en specs007/backend-handoff.md, no cierre de auth005.
 

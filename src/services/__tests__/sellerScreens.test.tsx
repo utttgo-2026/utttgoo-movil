@@ -53,6 +53,22 @@ describe('Vendedor UI sin operaciones reales', () => {
     await fireEvent.press(view.getByRole('button', { name: 'Registrar negocio' }));
     expect(mockRequest).not.toHaveBeenCalled();
   });
+  test('activar vendedor mantiene descripción y contacto tras rechazo del nombre', async () => {
+    mockRequest.mockResolvedValueOnce({ success: false, status: 422, code: 'CONTENT_MODERATION_REJECTED', error: 'Corrige los datos.',
+      rejectedFields: [{ field: 'storeName', message: 'Revisa el nombre del establecimiento.' }] })
+      .mockResolvedValueOnce({ success: true, kind: 'active', status: 201, seller, roleSynced: false });
+    const view = await render(<Activation />);
+    await fireEvent.changeText(await view.findByLabelText('Nombre del negocio'), 'Nombre inicial');
+    await fireEvent.changeText(view.getByLabelText('Descripción del negocio'), 'Comida casera');
+    await fireEvent.changeText(view.getByLabelText('Teléfono de contacto'), '5551234567');
+    await fireEvent.press(view.getByRole('button', { name: 'Registrar negocio' }));
+    expect(view.getByText('Revisa el nombre del establecimiento.')).toBeTruthy();
+    expect(view.getByLabelText('Descripción del negocio').props.value).toBe('Comida casera');
+    await fireEvent.changeText(view.getByLabelText('Nombre del negocio'), 'Cocina del campus');
+    expect(view.queryByText('Revisa el nombre del establecimiento.')).toBeNull();
+    await fireEvent.press(view.getByRole('button', { name: 'Registrar negocio' }));
+    expect(mockRequest).toHaveBeenLastCalledWith({ storeName: 'Cocina del campus', description: 'Comida casera', phone: '5551234567' });
+  });
   test('consulta HTTP real informada sin fabricar estado de autorización ni perfil', async () => {
     mockConsult.mockResolvedValue({ success: true, kind: 'active', status: 200, seller, roleSynced: true });
     const view = await render(<Business />);
@@ -239,6 +255,25 @@ describe('Vendedor UI sin operaciones reales', () => {
     expect(view.getByLabelText('Precio MXN').props.value).toBe('32.50');
     expect(view.getByLabelText('Stock').props.value).toBe('2');
     expect(view.getByRole('button', { name: 'Guardar precio y stock' })).toBeTruthy();
+  });
+  test('PATCH moderado muestra el error de descripción y no reenvía texto que no cambió', async () => {
+    mockConsult.mockResolvedValue({ success: true, kind: 'active', status: 200, seller, roleSynced: true });
+    const original = { ...mockProducts[0], description: 'Tacos de pastor con piña', ingredients: ['Queso', 'Chile'] };
+    mockConsultProduct.mockResolvedValueOnce({ success: true, data: original })
+      .mockResolvedValueOnce({ success: false, status: 422, code: 'CONTENT_MODERATION_REJECTED', error: 'Revisa los campos marcados.',
+        rejectedFields: [{ field: 'description', message: 'Corrige la descripción.' }, { field: 'ingredients[1]', message: 'No se envió este campo.' }] })
+      .mockResolvedValueOnce({ success: true, data: { ...original, description: 'Tacos preparados al momento' } });
+    const view = await render(<Products />);
+    await fireEvent.press(await view.findByRole('button', { name: 'Editar Producto fixture' }));
+    await fireEvent.changeText(view.getByLabelText('Descripción del alimento'), 'Texto rechazado de prueba');
+    await fireEvent.press(view.getByRole('button', { name: 'Guardar cambios del alimento' }));
+    expect(view.getByText('Corrige la descripción.')).toBeTruthy();
+    expect(view.queryByText('No se envió este campo.')).toBeNull();
+    expect(view.getByLabelText('Ingrediente 2').props.value).toBe('Chile');
+    expect(mockConsultProduct).toHaveBeenLastCalledWith(original.id, { description: 'Texto rechazado de prueba' });
+    await fireEvent.changeText(view.getByLabelText('Descripción del alimento'), 'Tacos preparados al momento');
+    await fireEvent.press(view.getByRole('button', { name: 'Guardar cambios del alimento' }));
+    expect(view.getByText('Alimento actualizado.')).toBeTruthy();
   });
   test('Mis alimentos muestra la imagen real y abre el editor sin mostrar IDs ni infraestructura', async () => {
     mockConsult.mockResolvedValue({ success: true, kind: 'active', status: 200, seller, roleSynced: true });

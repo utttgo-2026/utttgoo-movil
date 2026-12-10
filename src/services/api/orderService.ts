@@ -1,5 +1,5 @@
 import type { CreateOrderRequest } from '@/types/api';
-import { assertAllowedFields } from '@/utils/apiValidation';
+import { assertAllowedFields, hasTextControls, orderNotesMax } from '@/utils/apiValidation';
 import { sellerText } from '@/utils/sellerValidation';
 import { invalidContract } from './catalogContracts';
 import { deliveryCredential, isOrderStatus, orderActionResponse, orderPagePr27, orderPr27, validDeliveryToken, type OrderStatus, type SellerOrderTarget } from './orderContractsPr27';
@@ -14,7 +14,7 @@ export function createOrderBody(input: CreateOrderRequest): CreateOrderRequest {
   return { productId: sellerText(input.productId, 1, 256), quantity: input.quantity, ...(notes !== undefined ? { notes } : {}) };
 }
 export function orderNotes(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 250 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) throw new ApiError('validation', 'Las notas deben ser texto de máximo 250 caracteres, sin caracteres de control.');
+  if (typeof value !== 'string' || value.length > orderNotesMax || hasTextControls(value, true)) throw new ApiError('validation', 'Las notas deben ser texto de máximo 250 caracteres, sin caracteres de control.');
   return value;
 }
 export const orderService = {

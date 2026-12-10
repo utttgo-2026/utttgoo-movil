@@ -1,12 +1,13 @@
 import { pendingRegistration, PendingRegistrationStore, RESEND_WAIT_MS } from './pendingRegistration';
 import { verificationClient, type VerificationProvider } from './supabase/verificationClient';
 import { VerificationError, verificationError } from './supabase/verificationErrors';
+import { validOtp } from '@/utils/apiValidation';
 
 export function createEmailConfirmation(provider: VerificationProvider, store: PendingRegistrationStore, now = () => Date.now()) {
   async function perform(id: number, token?: string) {
     const current = store.read();
     if (current?.id !== id) throw new VerificationError('registration_required');
-    if (token !== undefined && !/^[0-9]{6}$/.test(token)) throw new VerificationError('invalid_code');
+    if (token !== undefined && !validOtp(token)) throw new VerificationError('invalid_code');
     if (current.verified) return;
     if (current.busy) throw new VerificationError('busy');
     if (current.blockedUntil > now()) throw new VerificationError('rate_limit', current.blockedUntil - now());

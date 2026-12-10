@@ -12,6 +12,8 @@ describe('Validación de registro; payloads sintéticos, nunca ataques a AWS', (
   ('correo institucional estricto y tipado %j', (input) => expect(() => institutionalEmail(input)).toThrow());
   test('normaliza correo sin modificar contraseña ni bloquear símbolos legítimos', () => {
     expect(institutionalEmail(' TEST@UTTT.EDU.MX ')).toBe('test@uttt.edu.mx');
+    expect(institutionalEmail('alumna+compras@uttt.edu.mx')).toBe('alumna+compras@uttt.edu.mx');
+    expect(requirePassword(' ')).toBe(' ');
     const password = '  Strong-ñ-密码!$<>"\'\\;{}[]123456  ';
     expect(requirePassword(password)).toBe(password);
     expect(requirePassword('a'.repeat(4096))).toHaveLength(4096);

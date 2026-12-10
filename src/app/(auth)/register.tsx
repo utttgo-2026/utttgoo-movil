@@ -7,7 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { colors, spacing } from '@/theme';
 import { registrationDiagnostic } from '@/services/api/registrationDiagnostics';
 import { isBetaRegistrationOnly } from '@/config/betaRegistration';
-import { institutionalEmail, registrationName, requirePassword } from '@/utils/apiValidation';
+import { formLimits, institutionalEmail, registrationName, requirePassword } from '@/utils/apiValidation';
 import { errorMessage } from '@/services/api/errors';
 
 export default function RegisterScreen() {
@@ -55,7 +55,7 @@ export default function RegisterScreen() {
       rejectForm('Ingresa tu correo institucional.');
       return;
     }
-    if (!form.password.trim()) {
+    if (!form.password) {
       rejectForm('Ingresa tu contraseña.');
       return;
     }
@@ -73,13 +73,13 @@ export default function RegisterScreen() {
       const result = await register(form.fullName, form.email, form.password);
       registrationDiagnostic({ event: 'form_result', accepted: result.success });
       if (result.success) {
+        setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
         received.current = true;
         router.replace('/verify-email');
       } else {
         setError(result.error ?? 'No se pudo crear la cuenta.');
       }
     } finally {
-      setForm((prev) => ({ ...prev, password: '', confirmPassword: '' }));
       setLoading(false);
       submitting.current = false;
     }
@@ -103,10 +103,13 @@ export default function RegisterScreen() {
           </AppText> : null}
 
           <Surface style={styles.card} bordered>
+            <AppButton label="Aviso de Privacidad" variant="ghost" onPress={() => router.push('/privacy-notice')} />
             <AppInput
               label="Nombre completo"
               leftIcon="person-outline"
               value={form.fullName}
+              maxLength={401}
+              editable={!loading}
               onChangeText={(v) => setField('fullName', v)}
               placeholder="Mariana López Cruz"
               error={fieldError('fullName')}
@@ -117,6 +120,8 @@ export default function RegisterScreen() {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              maxLength={formLimits.email + 1}
+              editable={!loading}
               value={form.email}
               onChangeText={(v) => setField('email', v)}
               placeholder="matricula@uttt.edu.mx"
@@ -126,6 +131,9 @@ export default function RegisterScreen() {
               label="Contraseña"
               leftIcon="lock-closed-outline"
               secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!loading}
               value={form.password}
               onChangeText={(v) => setField('password', v)}
               placeholder="········"
@@ -136,11 +144,15 @@ export default function RegisterScreen() {
               label="Confirmar contraseña"
               leftIcon="lock-closed-outline"
               secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!loading}
+              error={form.confirmPassword && form.confirmPassword !== form.password ? 'Las contraseñas no coinciden.' : undefined}
               value={form.confirmPassword}
               onChangeText={(v) => setField('confirmPassword', v)}
               placeholder="Repite tu contraseña"
             />
-            {error ? <AppText variant="caption" color={colors.danger}>{error}</AppText> : null}
+            {error && !(form.confirmPassword && error === 'Las contraseñas no coinciden.') ? <AppText variant="caption" color={colors.danger}>{error}</AppText> : null}
             <AppButton
               label="Crear mi cuenta"
               variant="primary"
@@ -148,11 +160,6 @@ export default function RegisterScreen() {
               loading={loading}
               style={styles.registerButton}
             />
-            <View style={styles.terms}>
-              <AppText variant="caption" color={colors.textSubtle} align="center">
-                Al continuar aceptas los Términos de uso y el Aviso de privacidad.
-              </AppText>
-            </View>
           </Surface>
         </View>
       </KeyboardAvoidingView>
@@ -180,8 +187,5 @@ const styles = StyleSheet.create({
   },
   registerButton: {
     marginTop: spacing.xl,
-  },
-  terms: {
-    marginTop: spacing.md,
   },
 });

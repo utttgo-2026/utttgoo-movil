@@ -5,6 +5,7 @@ import { AppButton, AppHeader, AppInput, AppText, Screen, Surface } from '@/comp
 import { useAuth } from '@/context/AuthContext';
 import { spacing } from '@/theme';
 import { deletionReauthMessage } from '@/services/api/deletionReauthError';
+import { fieldIssue, requirePassword } from '@/utils/apiValidation';
 
 export default function DeleteAccountScreen() {
   const { user } = useAuth();
@@ -20,9 +21,10 @@ function DeletionConfirmation() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
+  const passwordIssue = fieldIssue(() => requirePassword(password));
   useEffect(() => () => { cancelDeletionReauth?.(); }, [cancelDeletionReauth]);
   const proceed = async (submit: boolean) => {
-    if (!reviewed || !deletionEnabled || !user || lock.current || (submit ? !verified : !password)) return;
+    if (!reviewed || !deletionEnabled || !user || lock.current || (submit ? !verified : !!passwordIssue)) return;
     lock.current = true; setBusy(true); setError('');
     try {
       if (submit) await submitDeletion(user.id);
@@ -54,8 +56,8 @@ function DeletionConfirmation() {
         <AppButton label="Confirmar eliminación" loading={busy} disabled={busy} onPress={() => void proceed(true)} />
       </> : <>
         <AppText>Verifica tu identidad para continuar.</AppText>
-        <AppInput label="Contraseña" accessibilityLabel="Contraseña" secureTextEntry autoComplete="password" value={password} onChangeText={setPassword} editable={!busy} />
-        <AppButton label="Verificar identidad" disabled={!password || busy} loading={busy} onPress={() => void proceed(false)} />
+        <AppInput label="Contraseña" accessibilityLabel="Contraseña" secureTextEntry autoComplete="password" autoCapitalize="none" autoCorrect={false} error={password ? passwordIssue : undefined} value={password} onChangeText={setPassword} editable={!busy} />
+        <AppButton label="Verificar identidad" disabled={!!passwordIssue || busy} loading={busy} onPress={() => void proceed(false)} />
       </>)}
       {error ? <AppText accessibilityRole="alert">{error}</AppText> : null}
       <AppButton label="Conservar mi cuenta" variant="outline" disabled={busy} onPress={() => router.canGoBack() ? router.back() : router.replace('/buyer/account-settings')} />

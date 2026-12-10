@@ -34,7 +34,7 @@ export const layout = {
   inputHeight: 52,
   headerHeight: 56,
   tabBarHeight: 64,
-  
+
   // Responsive helpers (baseline iPhone 8: 375x667)
   get scale() { return Dimensions.get('window').width / guidelineBaseWidth; },
   get verticalScale() { return Dimensions.get('window').height / guidelineBaseHeight; },

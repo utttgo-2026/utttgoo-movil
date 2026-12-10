@@ -2,8 +2,8 @@ import type { CreateProductRequest, ProductPatch, ProductSort, ProductAvailabili
 import { httpClient } from './httpClient';
 import { ApiError } from './errors';
 import { invalidContract, productPageResponse, productResponse } from './catalogContracts';
-import { assertAllowedFields } from '@/utils/apiValidation';
-import { priceInCents, sellerText } from '@/utils/sellerValidation';
+import { assertAllowedFields, catalogSearch, hasTextControls } from '@/utils/apiValidation';
+import { priceInCents, productDescription, productIngredients, productName, productStock, sellerText } from '@/utils/sellerValidation';
 import { productImageUnavailableDiagnostic } from './commerceDiagnostics';
 import { requireRealProductMedia } from './mediaPr33Client';
 import { mediaOperation } from './mediaDiagnostics';
@@ -21,12 +21,11 @@ export function createProductBody(input: CreateProductRequest, categoryIds: read
     if (input.mediaAssetId !== null && (typeof input.mediaAssetId !== 'string' || !/^[a-f\d]{24}$/i.test(input.mediaAssetId))) throw new ApiError('validation', 'Asset de imagen inválido.');
   }
   if (input.imageUrl != null) throw new ApiError('validation', 'Las fotografías no están disponibles. Publica sin imagen hasta la Fase 05.');
-  if (!Array.isArray(input.ingredients) || input.ingredients.length > 50) throw new ApiError('validation', 'Ingredientes inválidos (máximo 50).');
   if (typeof input.categoryId !== 'string' || !categoryIds.includes(input.categoryId)) throw new ApiError('validation', 'Selecciona una categoría AWS válida.');
   if (typeof input.price !== 'number' || !Number.isFinite(input.price) || priceInCents(String(input.price)) / 100 !== input.price) throw new ApiError('validation', 'Precio MXN inválido.');
-  if (!Number.isSafeInteger(input.stock) || input.stock < 0 || input.stock > 2147483647) throw new ApiError('validation', 'Stock debe ser entero no negativo.');
-  return { name: sellerText(input.name, 2, 100), description: sellerText(input.description, 2, 1000),
-    ingredients: input.ingredients.map((value) => sellerText(value, 1, 100)), categoryId: input.categoryId, price: input.price, stock: input.stock,
+  if (typeof input.stock !== 'number') throw new ApiError('validation', 'Stock inválido.');
+  return { name: productName(input.name), description: productDescription(input.description),
+    ingredients: productIngredients(input.ingredients), categoryId: input.categoryId, price: input.price, stock: productStock(input.stock),
     ...('mediaAssetId' in input ? { mediaAssetId: input.mediaAssetId } : {}) };
 }
 
@@ -35,15 +34,19 @@ export const productSorts: readonly ProductSort[] = ['price_asc', 'price_desc', 
 export const MAX_PRODUCT_PAGE_SIZE = 50;
 const productSortWire: Record<ProductSort, string> = { price_asc: 'priceAsc', price_desc: 'priceDesc', name_asc: 'nameAsc', created_desc: 'createdAtDesc' };
 export function productPatchBody(input: ProductPatch) {
-  assertAllowedFields(input, ['price', 'stock', 'mediaAssetId']);
+  assertAllowedFields(input, ['price', 'stock', 'description', 'mediaAssetId']);
   if ('mediaAssetId' in input) {
     requireRealProductMedia();
     if (input.mediaAssetId !== null && (typeof input.mediaAssetId !== 'string' || !/^[a-f\d]{24}$/i.test(input.mediaAssetId))) throw new ApiError('validation', 'Asset de imagen inválido.');
   }
-  if (input.price === undefined && input.stock === undefined && !('mediaAssetId' in input)) throw new ApiError('validation', 'Indica precio o stock.');
+  if (input.price === undefined && input.stock === undefined && input.description === undefined && !('mediaAssetId' in input)) throw new ApiError('validation', 'No hay cambios para guardar.');
   if (input.price !== undefined && (typeof input.price !== 'number' || !Number.isFinite(input.price) || priceInCents(String(input.price)) / 100 !== input.price)) throw new ApiError('validation', 'Precio inválido.');
-  if (input.stock !== undefined && (!Number.isSafeInteger(input.stock) || input.stock < 0 || input.stock > 2147483647)) throw new ApiError('validation', 'Stock inválido.');
-  return { ...(input.price !== undefined ? { price: input.price } : {}), ...(input.stock !== undefined ? { stock: input.stock } : {}), ...('mediaAssetId' in input ? { mediaAssetId: input.mediaAssetId } : {}) };
+  if (input.stock !== undefined) {
+    if (typeof input.stock !== 'number') throw new ApiError('validation', 'Stock inválido.');
+    productStock(input.stock);
+  }
+  return { ...(input.price !== undefined ? { price: input.price } : {}), ...(input.stock !== undefined ? { stock: input.stock } : {}),
+    ...(input.description !== undefined ? { description: productDescription(input.description) } : {}), ...('mediaAssetId' in input ? { mediaAssetId: input.mediaAssetId } : {}) };
 }
 export function productAvailabilityBody(input: ProductAvailabilityRequest): ProductAvailabilityRequest {
   assertAllowedFields(input, ['status']);
@@ -59,9 +62,10 @@ export const productService = {
     if (!Number.isSafeInteger(page) || page < 1 || page > 10000 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > MAX_PRODUCT_PAGE_SIZE) throw new ApiError('validation', 'Página inválida; usa de 1 a 50 productos por página.');
     for (const price of [selection.minPrice, selection.maxPrice]) if (price !== undefined && (!Number.isFinite(price) || price < 0)) throw new ApiError('validation', 'Filtro de precio inválido.');
     if (selection.minPrice !== undefined && selection.maxPrice !== undefined && selection.minPrice > selection.maxPrice) throw new ApiError('validation', 'Rango de precios inválido.');
-    for (const value of [selection.search, selection.categoryId]) if (value !== undefined && (typeof value !== 'string' || value.length > 254 || /[\u0000-\u001f\u007f]/.test(value))) throw new ApiError('validation', 'Filtro inválido.');
+    const categoryId = selection.categoryId;
+    if (categoryId !== undefined && (typeof categoryId !== 'string' || categoryId.length > 254 || hasTextControls(categoryId))) throw new ApiError('validation', 'Categoría inválida.');
     const query = { ...selection, page, pageSize, ...(selection.sortBy !== undefined ? { sortBy: productSortWire[selection.sortBy] } : {}) };
-    if (query.search !== undefined) query.search = query.search.trim() || undefined;
+    if (query.search !== undefined) query.search = catalogSearch(query.search) || undefined;
     if (query.categoryId !== undefined) query.categoryId = query.categoryId.trim() || undefined;
     const response = await httpClient.request('/api/v1/products', { query, expectedStatuses: [200], diagnosticSource: source });
     const data = productPageResponse(response.data);

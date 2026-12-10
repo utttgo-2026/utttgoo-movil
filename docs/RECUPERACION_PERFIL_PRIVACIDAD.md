@@ -1,0 +1,19 @@
+# Recuperación, Perfil y Privacidad (005)
+
+## Recuperación
+
+Fuentes: [integración móvil de autenticación](https://github.com/utttgo-2026/utttgo-backend/blob/cd98e563796cb522276046991426aa4b5fe87c49/docs/auth-mobile-integration.md), [OpenAPI de referencia](https://github.com/utttgo-2026/utttgo-backend/blob/cd98e563796cb522276046991426aa4b5fe87c49/docs/openapi/media-catalog-pr33.json) y `src/services/supabase/verificationClient.ts`. Supabase Auth crea la identidad y verifica las contraseñas. .NET delega a Supabase y valida el estado del perfil. En la referencia se publican `/auth/register`, `/auth/login`, `/auth/me` y `/auth/logout`, sin contrato de recuperación. El SMTP/OTP de alta documentado no acredita que la plantilla de reset del proyecto, su entrega, su modalidad (código/enlace) o su redirect estén habilitados. El esquema `uttgo` de Expo no acredita una allowlist en Supabase.
+
+Login conserva la entrada a UI-005. La pantalla indica que el flujo no está disponible, no recoge correo ni envía solicitudes, y vuelve por historial o a `/login` si se abrió directamente. Para habilitarla se requiere confirmar el flujo y la política del proyecto Supabase: correo/plantilla real, código o enlace y redirect aprobado si aplica, límites y tratamiento de `429`, caducidad/reuso, política de contraseña e invalidación de sesiones. Cuando exista ese contrato, las pruebas pendientes incluyen: correo válido/inválido y cuentas existentes/no existentes con respuesta genérica, duplicados/429, códigos vencidos/inválidos/reutilizados, confirmación exacta de contraseña, respuesta confirmada de proveedor, errores de red/servidor y aislamiento respecto a una sesión anterior u otra cuenta. No se ejecutó un reset real ni se simuló un éxito.
+
+## Perfil y aviso
+
+Se retiran accesos sin acción a tarjeta universitaria, dirección de entrega y ayuda, y el texto de matrícula faltante. Notificaciones va a `/buyer/notifications`, que ya ofrece gestión de avisos. Se conservan datos y edición personal, activación/negocio, Pedidos en sus pestañas, Pedidos recibidos para Seller, Configuración de cuenta, eliminación y logout. En la app, Buyer y Seller comparten el perfil personal; Mi negocio es la entrada del vendedor.
+
+`/privacy-notice` es público desde Login, Registro y Perfil. Vuelve al origen si hay historial, o a Bienvenida desde enlace directo. No se encontró documento aprobado ni URL aplicable a UTTT-Go en el material del proyecto; [la revisión de publicación](../specs/005-aws-api-integration/security-play-readiness.md) también registra el faltante. Solicitar al responsable del producto la versión exacta aprobada, su fecha real y URL HTTPS si aplica. La revisión del aviso debe cubrir quién es el responsable y los datos de contacto, finalidades, conservación/borrado, transferencias y canales de ejercicio de derechos que correspondan; contrastar con Supabase Auth, AWS y S3 para fotos, FCM para avisos, y los demás tratamientos reales que determine el responsable. El texto de Términos de uso es un documento distinto. Registro ya no declara aceptación de documentos no disponibles.
+
+## Verificación y prueba manual
+
+Jest: 1,017 pruebas aprobadas, 73 suites. TypeScript strict sin errores. ESLint sin errores (21 advertencias previas). Expo Doctor 20/20 en la última ejecución. `git diff --check` sin errores. Metro local entregó el bundle Android de desarrollo; no se probó en un teléfono.
+
+En Expo Go: abrir «¿Olvidaste tu contraseña?» desde Login y confirmar mensaje y regreso; abrir el aviso desde Login, Registro (volver y comprobar el borrador), Perfil y una entrada directa sin sesión; recorrer Perfil como Buyer, Seller y Buyer+Seller, abrir Pedidos/Avisos, editar perfil, llegar sólo hasta la pantalla previa a eliminar cuenta y probar logout en una cuenta de prueba. La recepción FCM remota requiere build Android instalado; en Expo Go se verifica el acceso a su pantalla, no la entrega de push.
