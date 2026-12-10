@@ -3,7 +3,7 @@ import { execSync } from 'node:child_process';
 
 const ROOT = process.cwd();
 const EXPECTED_PACKAGE = 'mx.edu.utt.uttgo';
-const EXPECTED_VERSION = '1.2.3';
+const EXPECTED_VERSION = '1.2.4';
 const EXPECTED_VERSION_CODE = 11;
 const FORBIDDEN_TRACKED = [
   '.env',
@@ -194,6 +194,7 @@ const auditDocs = [
   'docs/audit/THREAT_MODEL.md',
   'docs/audit/ANDROID_PERMISSIONS.md',
   'docs/audit/RELEASE_1.2.3.md',
+  'docs/audit/RELEASE_1.2.4_PREPARATION.md',
   'docs/audit/RELEASE_1.2.1.md',
   'docs/audit/TEST_EVIDENCE.md',
   'docs/audit/TRACEABILITY_MATRIX.md',

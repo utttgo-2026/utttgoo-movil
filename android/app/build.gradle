@@ -120,7 +120,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode playBuild ? playVersion.toInteger() : 5
-        versionName "1.2.3"
+        versionName "1.2.4"
 
         if (System.getProperty('os.name').startsWith('Windows')) {
             // Have CMake hash long object paths before they reach Ninja's Windows limit.
