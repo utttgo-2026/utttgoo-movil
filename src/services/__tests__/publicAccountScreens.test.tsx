@@ -48,16 +48,16 @@ test.each([true, false])('aviso público sin documento ficticio, con historial=%
   } else expect(mockReplace).toHaveBeenCalledWith('/welcome');
 });
 
-test('Login abre el estado de recuperación bloqueado; no solicita correo ni simula el envío', async () => {
+test('Login abre la solicitud de recuperación sin simular el envío', async () => {
   const login = await render(<LoginScreen />);
   await fireEvent.press(login.getByRole('button', { name: '¿Olvidaste tu contraseña?' }));
   expect(mockPush).toHaveBeenCalledWith('/forgot-password');
   await login.unmount();
 
   const recovery = await render(<ForgotPasswordScreen />);
-  expect(recovery.getByRole('header', { name: 'Recuperación no disponible' })).toBeOnTheScreen();
-  expect(recovery.queryByPlaceholderText('matricula@uttt.edu.mx')).toBeNull();
-  expect(recovery.queryByRole('button', { name: 'Enviar enlace' })).toBeNull();
+  expect(recovery.getByRole('header', { name: 'Recupera tu contraseña' })).toBeOnTheScreen();
+  expect(recovery.getByPlaceholderText('tu-correo@ejemplo.com')).toBeOnTheScreen();
+  expect(recovery.getByRole('button', { name: 'Enviar enlace' })).toBeOnTheScreen();
   await fireEvent.press(recovery.getByRole('button', { name: 'Volver a iniciar sesión' }));
   expect(mockBack).toHaveBeenCalledTimes(1);
   expect(mockLogin).not.toHaveBeenCalled();

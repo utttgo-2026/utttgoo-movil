@@ -517,7 +517,7 @@ describe('Login real del cliente/contrato/contexto con fetch y SecureStore simul
     const view = await render(<AuthProvider><ProfileScreen /><ForgotPasswordScreen /></AuthProvider>);
     await view.findByText(profile.displayName);
     transport.mockClear(); secure.deleteItemAsync.mockClear(); secure.setItemAsync.mockClear();
-    expect(view.queryByRole('button', { name: 'Enviar enlace' })).toBeNull();
+    expect(view.getByRole('button', { name: 'Enviar enlace' })).toBeOnTheScreen();
     await fireEvent.press(view.getByRole('button', { name: 'Volver a iniciar sesión' }));
     expect(mockReplace).toHaveBeenCalledWith('/login');
     expect(transport).not.toHaveBeenCalled();

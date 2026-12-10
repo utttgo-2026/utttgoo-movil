@@ -1,5 +1,5 @@
-import type { LoginRequest, RegisterRequest } from '@/types/api';
-import { assertAllowedFields, bearerToken, institutionalEmail, registrationName, requirePassword } from '@/utils/apiValidation';
+import type { ForgotPasswordRequest, LoginRequest, RegisterRequest, ResetPasswordRequest } from '@/types/api';
+import { assertAllowedFields, bearerToken, institutionalEmail, recoveryEmail, recoveryPassword, registrationName, requirePassword } from '@/utils/apiValidation';
 
 import { httpClient } from './httpClient';
 
@@ -30,6 +30,23 @@ export const authService = {
       },
       // Current OpenAPI documents200; retain the previously agreed202 without inferring a session.
       expectedStatuses: [200, 202],
+    });
+  },
+  forgotPassword(input: ForgotPasswordRequest) {
+    assertAllowedFields(input, ['email']);
+    return httpClient.request('/api/v1/auth/forgot-password', {
+      method: 'POST',
+      body: { email: recoveryEmail(input.email) },
+      expectedStatuses: [200],
+    });
+  },
+  resetPassword(input: ResetPasswordRequest) {
+    assertAllowedFields(input, ['accessToken', 'newPassword']);
+    const accessToken = bearerToken(input.accessToken);
+    return httpClient.request('/api/v1/auth/reset-password', {
+      method: 'POST',
+      body: { accessToken, newPassword: recoveryPassword(input.newPassword) },
+      expectedStatuses: [200],
     });
   },
   getMe(token: string) {

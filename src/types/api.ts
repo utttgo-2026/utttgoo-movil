@@ -17,6 +17,15 @@ export interface LoginRequest {
   password: string;
 }
 
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+export interface ResetPasswordRequest {
+  accessToken: string;
+  newPassword: string;
+}
+
 /** Exact combinations confirmed by backend; no Admin, reversed or extra roles inferred. */
 export type AwsRoles = ['Buyer'] | ['Seller'] | ['Buyer', 'Seller'] | ['Seller', 'Buyer'];
 

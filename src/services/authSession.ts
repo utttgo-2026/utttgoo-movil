@@ -36,7 +36,8 @@ import type { PushStatus, PushPermissionStatus } from './push/devicePushRegistra
 
 interface AuthSessionDependencies {
   storage: SessionStorage;
-  auth: Omit<typeof authService, 'logout' | 'refresh'> & Partial<Pick<typeof authService, 'logout' | 'refresh'>>;
+  auth: Omit<typeof authService, 'logout' | 'refresh' | 'forgotPassword' | 'resetPassword'> &
+    Partial<Pick<typeof authService, 'logout' | 'refresh'>>;
   origin?: () => string;
   journal: OrderJournal;
   users: typeof userService;
