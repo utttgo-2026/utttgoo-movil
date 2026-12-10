@@ -20,6 +20,7 @@ import { CartProvider, useCart } from '@/context/CartContext';
 import { NavigationDiagnostics } from '@/components/navigation/NavigationDiagnostics';
 import { colors } from '@/theme';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { usePasswordRecoveryLink } from '@/hooks/usePasswordRecoveryLink';
 import { stackMotionOptions } from '@/navigation/motion';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -57,6 +58,7 @@ export default function RootLayout() {
 }
 
 function AppRoutes({ reduced }: { reduced: boolean }) {
+  usePasswordRecoveryLink();
   const { deletionView, deletionRestricted, dismissDeletionReceipt, leaveDeletionTracking, invalidationRevision, user } = useAuth();
   const [openLogin, setOpenLogin] = useState(false);
   const [handledInvalidation, setHandledInvalidation] = useState(0);

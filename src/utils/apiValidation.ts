@@ -50,6 +50,28 @@ export function institutionalEmail(value: unknown): string {
   return email;
 }
 
+export function recoveryEmail(value: unknown): string {
+  if (typeof value !== 'string' || value.length > formLimits.email || hasTextControls(value)) {
+    throw new ApiError('validation', 'Ingresa un correo electrónico válido (máximo 254 caracteres).');
+  }
+  const email = value.trim().toLowerCase();
+  const [local, domain] = email.split('@');
+  if (!local || !domain || local.length > 64 || domain.length > 253 ||
+      email.split('@').length !== 2 || local.startsWith('.') || local.endsWith('.') ||
+      local.includes('..') || domain.startsWith('.') || domain.endsWith('.') ||
+      domain.includes('..') || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+$/i.test(email)) {
+    throw new ApiError('validation', 'Ingresa un correo electrónico válido.');
+  }
+  return email;
+}
+
+export function recoveryPassword(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 4096 || !value.trim()) {
+    throw new ApiError('validation', 'Ingresa una contraseña válida.');
+  }
+  return value;
+}
+
 export function registrationName(value: unknown): string {
   if (typeof value !== 'string' || value.length > 400 || /[\p{Cc}\p{Cf}]/u.test(value)) {
     throw new ApiError('validation', 'Ingresa un nombre de 2 a 100 caracteres sin caracteres de control.');
