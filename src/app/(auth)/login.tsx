@@ -74,6 +74,7 @@ export default function LoginScreen() {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              testID="login-email"
               value={email}
               onChangeText={(value) => { setEmail(value); setError(undefined); }}
               maxLength={formLimits.email + 1}
@@ -85,6 +86,7 @@ export default function LoginScreen() {
               label="Contraseña"
               leftIcon="lock-closed-outline"
               secureTextEntry
+              testID="login-password"
               value={password}
               onChangeText={(value) => { setPassword(value); setError(undefined); }}
               autoCapitalize="none"

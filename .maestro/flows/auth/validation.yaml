@@ -1,0 +1,15 @@
+appId: mx.edu.utt.uttgo
+---
+- launchApp:
+    clearState: true
+- tapOn: "Iniciar sesión"
+- extendedWaitUntil:
+    visible: "Correo institucional"
+    timeout: 10000
+- tapOn: "Iniciar sesión"
+- assertVisible: "Ingresa tu contraseña."
+- tapOn:
+    id: "login-email"
+- inputText: "usuario@example.com"
+- tapOn: "Iniciar sesión"
+- assertVisible: "Utiliza un correo institucional válido @uttt.edu.mx."

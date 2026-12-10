@@ -1,0 +1,18 @@
+appId: mx.edu.utt.uttgo
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Tu antojo, más cerca."
+    timeout: 10000
+- assertVisible: "Iniciar sesión"
+- assertVisible: "Seguir explorando"
+- tapOn: "Seguir explorando"
+- extendedWaitUntil:
+    visible: "Invitado"
+    timeout: 10000
+- assertVisible: "Disponible ahora"
+- tapOn: "Ver disponibles"
+- extendedWaitUntil:
+    visible: "Disponible ahora"
+    timeout: 10000

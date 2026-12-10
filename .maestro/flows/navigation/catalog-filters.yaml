@@ -1,0 +1,17 @@
+appId: mx.edu.utt.uttgo
+---
+- launchApp:
+    clearState: true
+- tapOn: "Seguir explorando"
+- extendedWaitUntil:
+    visible: "Disponible ahora"
+    timeout: 10000
+- tapOn: "Ver disponibles"
+- extendedWaitUntil:
+    visible: "Abrir filtros"
+    timeout: 10000
+- tapOn: "Abrir filtros"
+- assertVisible: "Filtros"
+- assertVisible: "Precio máximo"
+- tapOn: "Aplicar filtros"
+- assertVisible: "Disponible ahora"

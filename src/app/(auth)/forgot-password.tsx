@@ -68,7 +68,7 @@ export default function ForgotPasswordScreen() {
           </Surface>
         ) : (
           <Surface style={styles.card} bordered>
-            <AppInput label="Correo electrónico" leftIcon="mail-outline" autoCapitalize="none" autoCorrect={false}
+            <AppInput testID="recovery-email" label="Correo electrónico" leftIcon="mail-outline" autoCapitalize="none" autoCorrect={false}
               keyboardType="email-address" value={email} onChangeText={(value) => { setEmail(value); setError(undefined); }}
               maxLength={254} editable={!loading} error={attempted ? emailIssue : undefined} placeholder="tu-correo@ejemplo.com" />
             {error ? <AppText accessibilityRole="alert" color={colors.danger}>{error}</AppText> : null}

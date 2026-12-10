@@ -1,0 +1,17 @@
+appId: mx.edu.utt.uttgo
+---
+- launchApp:
+    clearState: true
+- tapOn: "Iniciar sesión"
+- tapOn: "¿Olvidaste tu contraseña?"
+- extendedWaitUntil:
+    visible: "Recupera tu contraseña"
+    timeout: 10000
+- assertVisible: "Correo electrónico"
+- tapOn: "Enviar enlace"
+- assertVisible: "Ingresa un correo electrónico válido."
+- tapOn:
+    id: "recovery-email"
+- inputText: "usuario@example.com"
+- tapOn: "Enviar enlace"
+- assertVisible: "No fue posible conectar con el servidor. Verifica tu conexión."
